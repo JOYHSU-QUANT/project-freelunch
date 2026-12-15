@@ -1,0 +1,40 @@
+#!/bin/sh
+# Local gate before anything enters this public repository's history.
+# Enable once per clone:  git config core.hooksPath .githooks
+# Fails closed. Never bypass it with --no-verify: fix the change instead.
+
+# 1. Commit metadata is public too, and gitleaks does not read it.
+for ident in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
+    case "$(git var "$ident")" in
+        *"@users.noreply.github.com>"*) ;;
+        *)
+            echo "pre-commit: $ident does not use a GitHub noreply address; refusing to commit." >&2
+            echo "  Set it for this repository only (address: GitHub > Settings > Emails):" >&2
+            echo "  git config user.email <id>+<login>@users.noreply.github.com" >&2
+            exit 1
+            ;;
+    esac
+done
+
+# 2. Files that must never be committed, whatever they contain.
+blocked="$(git diff --cached --name-only --diff-filter=ACMR |
+    grep -E '(^|/)(\.env(\..+)?|settings\.local\.json|[^/]+\.(pem|key))$' |
+    grep -vE '(^|/)\.env\.example$')"
+if [ -n "$blocked" ]; then
+    echo "pre-commit: these files must not be committed:" >&2
+    echo "$blocked" >&2
+    exit 1
+fi
+
+# 3. Secrets and personal details in the staged diff.
+if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "pre-commit: gitleaks is not on PATH; refusing to commit." >&2
+    echo "  Install the version .github/workflows/secrets.yml pins." >&2
+    exit 1
+fi
+config="$(git rev-parse --show-toplevel)/.gitleaks.toml"
+if [ ! -f "$config" ]; then
+    echo "pre-commit: .gitleaks.toml is missing; refusing to commit." >&2
+    exit 1
+fi
+exec gitleaks git --pre-commit --staged --redact --no-banner --verbose --config "$config"

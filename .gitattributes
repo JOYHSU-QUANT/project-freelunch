@@ -1,0 +1,2 @@
+# Shell hooks break when Git for Windows checks them out with CRLF.
+.githooks/* text eol=lf
