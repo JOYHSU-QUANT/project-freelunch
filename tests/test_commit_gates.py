@@ -1,0 +1,135 @@
+"""The two gates in front of a commit: the Claude Code hook and git's pre-commit."""
+
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+HOOK = ROOT / ".claude" / "hooks" / "require_commit_ready.py"
+NOREPLY = "1+tester@users.noreply.github.com"
+
+
+def _run(args, cwd, **kwargs):
+    return subprocess.run(
+        args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=False, **kwargs
+    )
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    # An identity in the environment would override the one a test configures.
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.delenv(f"GIT_{role}_EMAIL", raising=False)
+    _run(["git", "init", "-q"], tmp_path)
+    _run(["git", "config", "user.name", "tester"], tmp_path)
+    return tmp_path
+
+
+def _hook(command, repo):
+    payload = json.dumps({"tool_input": {"command": command}, "cwd": str(repo)})
+    return _run([sys.executable, str(HOOK)], repo, input=payload).returncode
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git commit",
+        'git commit -m "add long-horizon plan"',
+        'git commit -m "document --dry-run"',
+        "git commit --dry-run && git commit -m x",
+        'git -C "C:/a b/c" commit -m x',
+        'git -c user.name="A B" commit -m x',
+        "cd x && git commit -am x",
+    ],
+)
+def test_commit_without_token_is_blocked(repo, command):
+    assert _hook(command, repo) == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["git commit --dry-run", "git commit --help", "git commit-tree abc", "git status"],
+)
+def test_other_commands_pass(repo, command):
+    assert _hook(command, repo) == 0
+
+
+def test_token_allows_a_commit_until_it_expires(repo):
+    token = repo / ".git" / "commit-ready.token"
+    token.touch()
+    assert _hook("git commit -m x", repo) == 0
+    expired = time.time() - 601
+    os.utime(token, (expired, expired))
+    assert _hook("git commit -m x", repo) == 2
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("git commit --no-verify -m x", 2),
+        ("git commit --no-ver -m x", 2),
+        ("git commit -n -m x", 2),
+        ("git commit -anm x", 2),
+        ('git commit -m "x" -n', 2),
+        ("git commit -m x && git commit -n -m y", 2),
+        ('git commit -m "explain --no-verify and -n"', 0),
+        ("git commit -m x && head -n 1 a.txt", 0),
+    ],
+)
+def test_skipping_the_scan_is_blocked_even_with_a_token(repo, command, expected):
+    (repo / ".git" / "commit-ready.token").touch()
+    assert _hook(command, repo) == expected
+
+
+def _commit(repo, name, text, email=NOREPLY):
+    shutil.copy(ROOT / ".gitleaks.toml", repo)
+    _run(["git", "config", "core.hooksPath", (ROOT / ".githooks").as_posix()], repo)
+    _run(["git", "config", "user.email", email], repo)
+    (repo / name).write_text(text, encoding="utf-8")
+    _run(["git", "add", "-f", name], repo)
+    result = _run(["git", "commit", "-m", "x"], repo)
+    return result.returncode, result.stdout + result.stderr
+
+
+needs_gitleaks = pytest.mark.skipif(
+    shutil.which("gitleaks") is None, reason="gitleaks is not installed"
+)
+
+
+def test_pre_commit_blocks_a_public_email(repo):
+    code, output = _commit(repo, "a.txt", "hi", email="tester@example.com")
+    assert code != 0
+    assert "noreply" in output
+
+
+@pytest.mark.parametrize(
+    "name", [".env", ".env.local", "settings.local.json", "server.pem", "設定/.env"]
+)
+def test_pre_commit_blocks_files_by_name(repo, name):
+    (repo / name).parent.mkdir(exist_ok=True)
+    code, output = _commit(repo, name, "x")
+    assert code != 0
+    assert "must not be committed" in output
+
+
+@needs_gitleaks
+@pytest.mark.parametrize("name", ["a.txt", ".env.example"])
+def test_pre_commit_lets_clean_files_through(repo, name):
+    code, output = _commit(repo, name, "hi")
+    assert code == 0, output
+
+
+@needs_gitleaks
+def test_pre_commit_blocks_a_key_without_printing_it(repo):
+    key = "sk-or-v1-" + secrets.token_hex(32)
+    code, output = _commit(repo, "a.txt", f"KEY={key}")
+    assert code != 0
+    assert "openrouter-api-key" in output
+    assert key not in output

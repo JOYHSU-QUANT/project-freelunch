@@ -1,0 +1,64 @@
+# Secret and privacy scanning (gitleaks, version pinned in
+# .github/workflows/secrets.yml). That workflow scans every commit of the
+# history with this file; .githooks/pre-commit runs the same rules on the
+# staged diff.
+#
+# Pin a known false positive by fingerprint in .gitleaksignore, never with a
+# path or regex allowlist here: that would also hide a real key that later
+# lands in the same file.
+#
+# `useDefault` brings in gitleaks' own path allowlist too: lock files,
+# node_modules/, binary and media files, and any path containing
+# gitleaks.toml, this file included. None of those may hold a credential.
+
+title = "project-freelunch secret scan"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "openrouter-api-key"
+description = "OpenRouter API key"
+regex = '''\b(sk-or-v1-[0-9a-f]{64})\b'''
+secretGroup = 1
+keywords = ["sk-or-v1-"]
+
+# A bare 64-hex rule would fire on every transaction hash, so this one needs
+# the value to be assigned to a field whose name says what it is.
+[[rules]]
+id = "hex-private-key-assignment"
+description = "A 32-byte hex value assigned to a private/secret field, or an agent/wallet/signer key field"
+regex = '''(?i)(?:(?:private|secret)[a-z0-9_.-]*|(?:agent|wallet|signer)[a-z0-9_.-]*key[a-z0-9_.-]*)["']?(?:\s*:\s*[a-z_][a-z0-9_.\[\], |]*?)?\s*(?:=|:=|:)\s*["']?((?:0x)?[0-9a-f]{64})\b'''
+secretGroup = 1
+keywords = ["key", "secret", "private"]
+
+# A node provider's key rides in the RPC URL's path.
+[[rules]]
+id = "rpc-url-with-key"
+description = "An Alchemy or Infura JSON-RPC or websocket URL carrying its API key in the path"
+regex = '''(?i)(?:https?|wss?)://[a-z0-9.-]*(?:alchemy\.com/v2|infura\.io/(?:ws/)?v3)/([a-z0-9_-]{16,})'''
+secretGroup = 1
+keywords = ["alchemy.com", "infura.io"]
+
+# Not credentials, but this repository is public and .claude/ is committed, so
+# personal details that tools like to write into config files are blocked too.
+[[rules]]
+id = "windows-home-path"
+description = "A Windows home directory path, which carries the account name"
+regex = '''(?i)(?:\b[a-z]:|/[a-z])[\\/]+Users[\\/]+([a-z0-9][^\\/"'\s<>]*)'''
+secretGroup = 1
+keywords = ["users"]
+
+[[rules]]
+id = "claude-project-dir"
+description = "A Claude Code project directory name, which encodes a home path"
+regex = '''(?i)\b[a-z]--Users-([a-z0-9][a-z0-9-]*)'''
+secretGroup = 1
+keywords = ["--users-"]
+
+[[rules]]
+id = "personal-email"
+description = "An address at a common personal mail provider"
+regex = '''(?i)\b([a-z0-9._%+-]+@(?:gmail|outlook|hotmail|icloud|yahoo|proton|protonmail)\.[a-z]{2,3}(?:\.[a-z]{2})?)\b'''
+secretGroup = 1
+keywords = ["@gmail.", "@outlook.", "@hotmail.", "@icloud.", "@yahoo.", "@proton"]

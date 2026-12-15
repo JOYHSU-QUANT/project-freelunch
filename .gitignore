@@ -149,8 +149,18 @@ activemq-data/
 # SageMath parsed files
 *.sage.py
 
+# Claude Code: .claude/ is committed, except per-machine state
+.claude/settings.local.json
+.claude/worktrees/
+
+# Credentials
+*.pem
+*.key
+
 # Environments
 .env
+.env.*
+!.env.example
 .envrc
 .venv
 env/
