@@ -14,10 +14,12 @@ description: 把當前分支對 main 開一個 PR，接著跑 review-loop
 (4) 公開前檢查：`gitleaks git . --log-opts="origin/main..HEAD" --redact --no-banner`
     必須沒有發現，並確認
     `git log --format='%ae%n%ce' origin/main..HEAD | sort -u` 只有
-    `@users.noreply.github.com` 結尾的地址。任一項沒過就停下來，**不要 push**。
+    `@users.noreply.github.com` 結尾的地址，或 GitHub 網頁操作用的 `noreply@github.com`。
+    任一項沒過就停下來，**不要 push**。
 (5) 推到 origin（必要時加 `-u`）。
-(6) 開 PR：
-    `gh pr create --base main --head <當前分支> --title "<...>" --body "<...>"`
+(6) 開 PR。body 先寫成暫存檔再用 `--body-file` 傳入，不要放進指令列：反引號會被 shell
+    當成指令執行，內文提到 commit 指令也會被 hook 誤擋。
+    `gh pr create --base main --head <當前分支> --title "<...>" --body-file <暫存檔>`
     - **標題用英文**：conventional commit 風格、祈使句、72 字以內。送出前自己看一次，
       出現中文就改掉。
     - **body 用繁體中文**：剛跑完 commit-ready 出場輪就重用那份 PR 說明，否則依 (3)

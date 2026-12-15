@@ -65,10 +65,27 @@ def test_token_allows_a_commit_until_it_expires(repo):
     token = repo / ".git" / "commit-ready.token"
     token.touch()
     assert _hook("git commit -m x", repo) == 0
-    assert _hook("git commit --no-verify -m x", repo) == 2
     expired = time.time() - 601
     os.utime(token, (expired, expired))
     assert _hook("git commit -m x", repo) == 2
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("git commit --no-verify -m x", 2),
+        ("git commit --no-ver -m x", 2),
+        ("git commit -n -m x", 2),
+        ("git commit -anm x", 2),
+        ('git commit -m "x" -n', 2),
+        ("git commit -m x && git commit -n -m y", 2),
+        ('git commit -m "explain --no-verify and -n"', 0),
+        ("git commit -m x && head -n 1 a.txt", 0),
+    ],
+)
+def test_skipping_the_scan_is_blocked_even_with_a_token(repo, command, expected):
+    (repo / ".git" / "commit-ready.token").touch()
+    assert _hook(command, repo) == expected
 
 
 def _commit(repo, name, text, email=NOREPLY):
@@ -92,8 +109,11 @@ def test_pre_commit_blocks_a_public_email(repo):
     assert "noreply" in output
 
 
-@pytest.mark.parametrize("name", [".env", ".env.local", "settings.local.json", "server.pem"])
+@pytest.mark.parametrize(
+    "name", [".env", ".env.local", "settings.local.json", "server.pem", "設定/.env"]
+)
 def test_pre_commit_blocks_files_by_name(repo, name):
+    (repo / name).parent.mkdir(exist_ok=True)
     code, output = _commit(repo, name, "x")
     assert code != 0
     assert "must not be committed" in output

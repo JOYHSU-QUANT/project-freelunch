@@ -58,7 +58,7 @@ keywords = ["--users-"]
 
 [[rules]]
 id = "personal-email"
-description = "A personal Gmail address"
-regex = '''(?i)\b([a-z0-9._%+-]+@gmail\.com)\b'''
+description = "An address at a common personal mail provider"
+regex = '''(?i)\b([a-z0-9._%+-]+@(?:gmail|outlook|hotmail|icloud|yahoo|proton|protonmail)\.[a-z]{2,3}(?:\.[a-z]{2})?)\b'''
 secretGroup = 1
-keywords = ["@gmail.com"]
+keywords = ["@gmail.", "@outlook.", "@hotmail.", "@icloud.", "@yahoo.", "@proton"]

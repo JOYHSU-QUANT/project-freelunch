@@ -17,7 +17,8 @@ for ident in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
 done
 
 # 2. Files that must never be committed, whatever they contain.
-blocked="$(git diff --cached --name-only --diff-filter=ACMR |
+# quotePath=false: git would otherwise wrap a non-ASCII path in quotes.
+blocked="$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR |
     grep -E '(^|/)(\.env(\..+)?|settings\.local\.json|[^/]+\.(pem|key))$' |
     grep -vE '(^|/)\.env\.example$')"
 if [ -n "$blocked" ]; then

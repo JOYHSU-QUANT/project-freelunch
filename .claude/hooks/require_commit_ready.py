@@ -36,6 +36,23 @@ COMMIT_RE = re.compile(
 BENIGN_RE = re.compile(r"\s+(?:--dry-run|--help|-h)(?=[\s;&|)]|$)")
 
 
+# `--no-verify`, the abbreviations git accepts, and `-n` alone or after other
+# flags that take no value (`-an`, but not `-mn`, whose message is "n").
+NO_VERIFY_RE = re.compile(r"\s(?:--no-v[a-z]*|-[aeiopqsvz]*n[A-Za-z]*)(?=\s|$)")
+
+
+def skips_verification(command: str) -> bool:
+    """Whether a `git commit` in ``command`` is told to skip the pre-commit hook."""
+    for match in COMMIT_RE.finditer(command):
+        arguments = command[match.end() :].replace("\\\n", " ")
+        # Quoted text is a message or a path, not a flag.
+        arguments = re.sub(r"\"[^\"]*\"|'[^']*'", "_", arguments)
+        arguments = re.split(r"[;&|\n]", arguments, maxsplit=1)[0]
+        if NO_VERIFY_RE.search(arguments):
+            return True
+    return False
+
+
 def token_path(cwd: str) -> str | None:
     """The token's path for this checkout; a linked worktree has its own."""
     try:
@@ -80,7 +97,7 @@ def main() -> int:
     if not isinstance(command, str) or not is_commit(command):
         return 0
 
-    if "--no-verify" in command:
+    if skips_verification(command):
         print(
             "Blocked: --no-verify would skip the secret scan. "
             "Fix what the pre-commit hook reported instead.",

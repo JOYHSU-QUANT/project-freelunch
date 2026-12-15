@@ -17,6 +17,8 @@ description: project-freelunch 的 commit 前流程：公開 repo 資安檢查�
 **Untracked 盲區**：`git diff HEAD` 看不到 untracked 檔案。新建檔案後立刻
 `git add -N <file>`，後面的步驟才看得到它。
 
+兩種模式都先看 `git branch --show-current`：在 `main` 上就停下來，先開分支。
+
 ## Standalone mode
 
 ### 1. Commit title

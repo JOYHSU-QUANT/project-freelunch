@@ -53,6 +53,7 @@ def cases() -> list[tuple[str, str, str | None]]:
         ("home path, permission rule", f"Read(//c/Users/{_alnum(8)}/**)", _HOME),
         ("claude project dir", f"projects/c--Users-{_alnum(8)}-Desktop-x", _PROJECT_DIR),
         ("gmail address", f"contact: {_alnum(10)}@gmail.com", _EMAIL),
+        ("yahoo address", f"contact: {_alnum(10)}@yahoo.com.tw", _EMAIL),
         # Canaries for `[extend] useDefault`: only gitleaks' own rules know these.
         ("default rules: github token", f"token: ghp_{_alnum(36)}", "github-pat"),
         (
