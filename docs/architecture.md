@@ -93,8 +93,9 @@ process.
 - A reservation is open until a settlement with the same call ID exists.
 - A settlement or correction belongs to the UTC day and month of its reservation, whenever it
   is written. Other entries store the months they cover.
-- A correction is a signed difference that refers to the original entry. Only the kinds in the
-  table can be corrected.
+- A correction is a signed difference that refers to the original entry and counts in the same
+  months. Only a settlement, other cost, income or refund can be corrected. If a correction
+  is itself wrong, add another one to the original entry.
 - The stop and the block are separate. The latest stop or resume decides the stop; the latest
   block or lift decides the block. Neither changes the other, or any total. A stop, resume
   or lift needs a reason.
@@ -121,7 +122,7 @@ process.
 2. Commit, then send the request. Nothing is sent before the commit. A stop that arrives
    after the commit does not cancel this call, but prevents the next one.
 3. Write the settlement. If the cost is above the reservation, write the block in the same
-   transaction.
+   transaction. `ledger` provides this as one operation, so `budget` and `admin` cannot differ.
 
 ## Requests
 
@@ -151,8 +152,10 @@ When money or permissions are involved, anything uncertain is a refusal.
 - To clear it, a human runs an `admin` command that takes the run lock and settles each call
   as in a normal call, with any block in the same transaction, then removes the file. A call
   already settled at the same amount is skipped, so the command can be repeated safely.
-- If a line is incomplete, or does not match an open reservation or an equal settlement, the
-  command stops and keeps the file until a human supplies the correct amount for that call.
+- Each line ends with a checksum, so a partly written line is recognized. If a line is damaged,
+  or does not match an open reservation or an equal settlement, the command stops and keeps
+  the file. The human then gives it the call ID and the correct amount. It settles an open
+  call, or corrects a settled one, and writes a block if the cost is above the reservation.
 - Every rejected call is logged with its reason.
 - Do not catch an exception unless the code handles it or raises a more specific one.
 - Before a real key is connected, add a check that compares the ledger with the provider's
