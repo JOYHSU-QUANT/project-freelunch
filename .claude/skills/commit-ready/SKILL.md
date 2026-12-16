@@ -52,18 +52,22 @@ Add tests (`git add -N` new files immediately), fix findings and update docs.
 
 ### 5. Simplify + lint
 
-If the changes include code, run `/simplify`, then run this on the changed Python files:
+If the changes include code, run `/simplify`. Then always run the same checks as CI, even for
+a docs-only change, because ruff also formats Python examples in Markdown:
 
 ```bash
-git diff --name-only --diff-filter=d -z HEAD -- '*.py' | xargs -0 -r python -m ruff check --fix
+uv lock --check
+uv run ruff check --fix .
+uv run ruff format .
+uv run mypy
 ```
 
-List violations that cannot be fixed; they do not block the workflow. If ruff is not installed,
-skip it and tell the user.
+CI fails on any of these, so fix what they report. If uv is not installed, stop and
+tell the user.
 
 ### 6. Tests
 
-`python -m pytest -q`. If anything fails, paste the output and **stop**. If the project has no
+`uv run pytest -q`. If anything fails, paste the output and **stop**. If the project has no
 tests yet, say "no tests to run"; do not report it as a pass.
 
 ### 7. PR description (in Traditional Chinese)

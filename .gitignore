@@ -231,3 +231,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Ledger and state databases: never publish them
+*.db*
+*.sqlite*

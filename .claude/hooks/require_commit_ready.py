@@ -27,9 +27,7 @@ _WORD = r"""(?:"[^"]*"|'[^']*'|[^\s"'])+"""
 
 # `git commit` with any global options in between: `git -C . commit`, ...
 # `commit(?![\w-])` leaves `git commit-tree` and `git commit-graph` alone.
-COMMIT_RE = re.compile(
-    rf"\bgit(?:\.exe)?(?:\s+-{_WORD}(?:\s+(?!-){_WORD})?)*\s+commit(?![\w-])"
-)
+COMMIT_RE = re.compile(rf"\bgit(?:\.exe)?(?:\s+-{_WORD}(?:\s+(?!-){_WORD})?)*\s+commit(?![\w-])")
 
 # Only as the first argument. Searching the whole command would let a message
 # such as "add long-horizon plan" through, because it contains "-h".
@@ -73,9 +71,7 @@ def token_path(cwd: str) -> str | None:
 
 def is_commit(command: str) -> bool:
     """Whether ``command`` holds at least one real `git commit`."""
-    return any(
-        not BENIGN_RE.match(command, match.end()) for match in COMMIT_RE.finditer(command)
-    )
+    return any(not BENIGN_RE.match(command, match.end()) for match in COMMIT_RE.finditer(command))
 
 
 def token_is_fresh(path: str | None) -> bool:
