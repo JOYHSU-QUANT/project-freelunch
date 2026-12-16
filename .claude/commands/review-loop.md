@@ -94,10 +94,10 @@ report it as a finding.
       `gh pr view <n> --json author,isCrossRepository`. Someone else's PR is always
       "needs your decision".
     - The PR does not change any of these: a limit that only a human may change, wherever it is
-      written; ledger or budget gateway code; model prices; `docs/experiment-rules.md`;
-      `docs/architecture.md`; or this file. Moving or deleting them counts as a change. Judge from the content of
-      `git diff origin/main...HEAD`, not only the file names. A PR that does, or might, is
-      always "needs your decision", even if everything else passes.
+      written; anything under "Protected paths" in `docs/architecture.md`, including that
+      document and this file. Moving or deleting them counts as a change. Judge from the
+      content of `git diff origin/main...HEAD`, not only the file names. A PR that does, or
+      might, is always "needs your decision", even if everything else passes.
     - The loop converged; it did not stop because of the 5-round limit.
     - `git status --short` is empty and there are no unpushed commits.
     - The full test suite passes (quote the exit round's numbers; if there are no tests, say

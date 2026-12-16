@@ -234,5 +234,12 @@ __marimo__/
 
 # Ledger and state databases: never publish them
 *.db
-*.db-*
-*.sqlite*
+*.db3
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.db-journal
+*.db3-*
+*.sqlite-*
+*.sqlite3-*

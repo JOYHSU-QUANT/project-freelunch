@@ -98,8 +98,10 @@ def _commit(repo, name, text, email=NOREPLY):
     return result.returncode, result.stdout + result.stderr
 
 
+# In CI a missing gitleaks must fail these tests, not skip them.
 needs_gitleaks = pytest.mark.skipif(
-    shutil.which("gitleaks") is None, reason="gitleaks is not installed"
+    shutil.which("gitleaks") is None and not os.environ.get("CI"),
+    reason="gitleaks is not installed",
 )
 
 
@@ -121,6 +123,7 @@ def test_pre_commit_blocks_a_public_email(repo):
         "ledger.db-wal",
         "data/ledger.sqlite3",
         "ledger.sqlite-journal",
+        "LEDGER.DB",
     ],
 )
 def test_pre_commit_blocks_files_by_name(repo, name):
@@ -131,7 +134,7 @@ def test_pre_commit_blocks_files_by_name(repo, name):
 
 
 @needs_gitleaks
-@pytest.mark.parametrize("name", ["a.txt", ".env.example"])
+@pytest.mark.parametrize("name", ["a.txt", ".env.example", "notes.db-schema.md"])
 def test_pre_commit_lets_clean_files_through(repo, name):
     code, output = _commit(repo, name, "hi")
     assert code == 0, output
