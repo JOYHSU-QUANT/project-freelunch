@@ -35,10 +35,17 @@ All code lives in `src/freelunch/`.
 The first PR that adds these modules also adds a test that checks the imports in `src/`.
 
 **Protected paths.** A PR that changes any of these needs the project owner's decision
-before it is merged: everything in `src/freelunch/` except `agent`, the tests of those
-protected modules and of the imports with their fixtures, model prices wherever they are
-stored, the run schedule, `docs/experiment-rules.md`, this document and
-`.claude/commands/review-loop.md`, which applies this rule.
+before it is merged:
+
+- everything in `src/freelunch/` except `agent`, and the tests of those modules and of the
+  imports, with their fixtures
+- model prices, the run schedule, and any code that writes the ledger or enforces a limit,
+  wherever they are
+- the checks themselves: `.github/`, `.githooks/`, `.claude/hooks/`, `.claude/settings.json`,
+  `.gitleaks.toml`, `.gitleaksignore`, `.gitignore`, `pyproject.toml`, `uv.lock` and
+  `tests/test_commit_gates.py`
+- `docs/experiment-rules.md`, this document, and `.claude/commands/review-loop.md`, which
+  applies this rule
 
 ### Process isolation
 
@@ -82,6 +89,7 @@ process.
 
 | Kind | Counts toward the spending limits | Counts toward success |
 |---|---|---|
+| Opening spend | Yes, in its UTC day and month | As a cost |
 | Reservation | Until it is settled | No |
 | Settlement | Yes | As a cost |
 | Correction of a settlement | Only if it raises the cost | Yes |
@@ -114,6 +122,20 @@ process.
   timezone-aware datetimes everywhere.
 - Every entry stores when it was written, read from the clock inside the transaction. If that
   is earlier than the latest entry, the insert is refused.
+
+**A new ledger**
+
+- Creating a ledger also writes a stop, in the same transaction. This applies to the first
+  ledger and to one that replaces a lost or damaged ledger.
+- `admin` refuses to resume until a human has recorded the opening spend: what was already
+  spent in the current UTC month, and how much of it today, taken from the provider's usage
+  record and any unrecorded costs. It may be zero, but it must be entered.
+- `admin` never overwrites an existing file. A damaged ledger is kept under another name that
+  git still ignores. Restoring a backup follows the same steps as a new ledger: stop first,
+  then record the spend that the backup is missing.
+- A ledger is marked as test or live when it is created, and that cannot change. Runs with the
+  fake model use only a test ledger, and runs with a real provider only a live one. Test
+  ledgers never count toward the experiment.
 
 **One call**
 
@@ -167,8 +189,8 @@ When money or permissions are involved, anything uncertain is a refusal.
   leave out the cost, and cost more than was reserved.
 - Tests set the clock, so they can move across day and month boundaries.
 - Code in `budget` and `ledger` needs tests for at least: exactly at a limit, one micro-USD
-  over it, a crash between reservation and settlement, simultaneous calls, a call that
-  settles on the next UTC day or month, a cost above the reservation, a missing ledger file,
+  over it, a crash between reservation and settlement, simultaneous calls, a new ledger
+  that cannot resume without its opening spend, a call that settles on the next UTC day or month, a cost above the reservation, a missing ledger file,
   a settlement that cannot be written and its recovery, a block during a stop, and the stop
   and block surviving a restart.
 
