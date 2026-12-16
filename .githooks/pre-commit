@@ -17,9 +17,10 @@ for ident in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
 done
 
 # 2. Files that must never be committed, whatever they contain.
+# Database names match broadly on purpose, to catch backups such as ledger.db-old.
 # quotePath=false: git would otherwise wrap a non-ASCII path in quotes.
 blocked="$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR |
-    grep -iE '(^|/)(\.env(\..+)?|settings\.local\.json|[^/]+\.(pem|key)|[^/]+\.(db|sqlite)3?(-(wal|shm|journal))?)$' |
+    grep -iE '(^|/)(\.env(\..+)?|settings\.local\.json|[^/]+\.(pem|key)|[^/]+\.(db3?([-.][^/]*)?|sqlite[^/]*))$' |
     grep -vE '(^|/)\.env\.example$')"
 if [ -n "$blocked" ]; then
     echo "pre-commit: these files must not be committed:" >&2

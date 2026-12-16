@@ -124,6 +124,9 @@ def test_pre_commit_blocks_a_public_email(repo):
         "data/ledger.sqlite3",
         "ledger.sqlite-journal",
         "LEDGER.DB",
+        "ledger.db-backup",
+        "ledger.db.bak",
+        "ledger.sqlite3.bak",
     ],
 )
 def test_pre_commit_blocks_files_by_name(repo, name):
@@ -134,7 +137,7 @@ def test_pre_commit_blocks_files_by_name(repo, name):
 
 
 @needs_gitleaks
-@pytest.mark.parametrize("name", ["a.txt", ".env.example", "notes.db-schema.md"])
+@pytest.mark.parametrize("name", ["a.txt", ".env.example", "database.md"])
 def test_pre_commit_lets_clean_files_through(repo, name):
     code, output = _commit(repo, name, "hi")
     assert code == 0, output
