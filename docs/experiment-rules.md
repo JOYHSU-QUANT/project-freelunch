@@ -20,11 +20,14 @@ that month's operating costs.**
 | Human time | Not a cost, but hours are logged and published with the results |
 
 - The ledger is kept in US dollars. Other currencies are converted at the payment date's
-  rate.
+  rate, and the source of the rate is recorded.
 - Days and months follow UTC throughout this document.
-- A cost counts in the month it is paid, with two exceptions. A fee covering several
-  months is spread evenly over them, and model API costs count when the calls are made, not
-  when credit is bought. The ledger still records the actual payment.
+- A cost counts in the month it is paid, with two exceptions. A cost covering several
+  months is spread evenly over the months it covers, and model API costs count when the
+  calls are made, not when credit is bought. Fees for buying credit are ordinary costs. The
+  ledger still records the actual payment.
+- A refund of a cost reduces costs in the month it is received.
+- If a missed income or cost item turns up later, the affected months are judged again.
 - A month with zero costs does not qualify and restarts the 3-month count, so the agent
   cannot succeed by staying off.
 
@@ -45,15 +48,19 @@ usage data. The daily limit is above the average of about US$0.33 so the agent c
 spend more on days that need it. The monthly limit still applies.
 
 - Before each call, reserve its worst-case cost: all input tokens plus the maximum output
-  tokens, at list price.
+  tokens, including reasoning tokens, and any other charge the call can incur, at the list
+  price of the most expensive model it may be routed to. Every retry needs its own
+  reservation.
 - The per-call limit applies to the reserved amount. The daily and monthly limits apply to
   settled costs plus all open reservations. Reaching a limit exactly is allowed; going over
   it is not, and the call is not sent.
 - A call belongs to the day and month in which it was reserved.
-- After the call, settle at the actual cost. If the actual cost is unavailable, for example
-  after a crash, charge the reserved amount.
+- After the call, settle at the actual cost. If the actual cost is unavailable, charge the
+  reserved amount. Reservations left open by a crash are settled the same way when the next
+  run starts.
 - If the actual cost is higher than the reserved amount, record the full actual cost and
-  reject further calls until a human has looked into it.
+  reject further calls until a human lifts the block. The agent cannot lift it, and neither a
+  restart nor a new day or month does.
 - If the remaining budget cannot be confirmed, reject the call.
 - Unused allowance does not carry over to the next month.
 - Limits are enforced by code outside the agent. The agent cannot change the limits or
@@ -78,7 +85,7 @@ approval.
 - After an interrupted run, the next one continues from the recorded state. External
   actions with an unknown outcome are not retried automatically.
 - A human can stop the agent at any time. While stopped, no run starts and every model call
-  is rejected. The agent cannot lift that stop.
+  is rejected. The agent cannot lift that stop, and it survives a restart.
 
 From the first run onward, record the model, usage, cost, decision summary and result.
 These records must not contain keys or personal data.
