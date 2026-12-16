@@ -4,6 +4,10 @@ An experiment: can an AI agent earn enough to pay its own bills? See
 [README.md](README.md) for the goal, budget and planned architecture. There is no
 application code yet; the README's architecture diagram is a plan, not the current state.
 
+Before writing or reviewing code, read [docs/architecture.md](docs/architecture.md) (how the
+code must be built) and [docs/experiment-rules.md](docs/experiment-rules.md) (limits and
+accounting).
+
 ## Public repo
 
 This repo is public, and `.claude/` is committed too. Treat every commit, PR and issue as

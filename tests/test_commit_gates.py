@@ -110,7 +110,18 @@ def test_pre_commit_blocks_a_public_email(repo):
 
 
 @pytest.mark.parametrize(
-    "name", [".env", ".env.local", "settings.local.json", "server.pem", "設定/.env"]
+    "name",
+    [
+        ".env",
+        ".env.local",
+        "settings.local.json",
+        "server.pem",
+        "設定/.env",
+        "ledger.db",
+        "ledger.db-wal",
+        "data/ledger.sqlite3",
+        "ledger.sqlite-journal",
+    ],
 )
 def test_pre_commit_blocks_files_by_name(repo, name):
     (repo / name).parent.mkdir(exist_ok=True)

@@ -19,7 +19,7 @@ done
 # 2. Files that must never be committed, whatever they contain.
 # quotePath=false: git would otherwise wrap a non-ASCII path in quotes.
 blocked="$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR |
-    grep -E '(^|/)(\.env(\..+)?|settings\.local\.json|[^/]+\.(pem|key))$' |
+    grep -E '(^|/)(\.env(\..+)?|settings\.local\.json|[^/]+\.(pem|key)|[^/]+\.(db|sqlite[^/]*)(-[^/]*)?)$' |
     grep -vE '(^|/)\.env\.example$')"
 if [ -n "$blocked" ]; then
     echo "pre-commit: these files must not be committed:" >&2
@@ -30,7 +30,7 @@ fi
 # 3. Secrets and personal details in the staged diff.
 if ! command -v gitleaks >/dev/null 2>&1; then
     echo "pre-commit: gitleaks is not on PATH; refusing to commit." >&2
-    echo "  Install the version .github/workflows/secrets.yml pins." >&2
+    echo "  Install the version .github/actions/install-gitleaks/action.yml pins." >&2
     exit 1
 fi
 config="$(git rev-parse --show-toplevel)/.gitleaks.toml"
