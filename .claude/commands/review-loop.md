@@ -50,7 +50,7 @@ report it as a finding.
     - Before fixing, sweep for problems of the same kind: express the problem as the invariant
       it violates, search the whole repo for similar code, confirm each match, and put the
       fixes in the same commit.
-    - Fix a small problem outside the PR's scope directly only if all four conditions hold: it
+    - Fix a small problem outside the PR's scope directly when all four conditions hold: it
       is about 20 lines or fewer, it is in a file already touched or part of the same concept,
       it does not change a behavior contract, and it does not need the user's decision. Handle
       the rest under (6).
@@ -93,6 +93,9 @@ report it as a finding.
     - The PR author is the repo owner and the branch is in this repo:
       `gh pr view <n> --json author,isCrossRepository`. Someone else's PR is always
       "needs your decision".
+    - The PR does not change the spending limits, the ledger or the budget gateway, in code or
+      in the rules. One that does is always "needs your decision", even if everything else
+      passes.
     - The loop converged; it did not stop because of the 5-round limit.
     - `git status --short` is empty and there are no unpushed commits.
     - The full test suite passes (quote the exit round's numbers; if there are no tests, say

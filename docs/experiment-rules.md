@@ -12,51 +12,73 @@ that month's operating costs.**
 
 | Item | How it is counted |
 |---|---|
-| Income | Money actually received that month, minus refunds. Pending payments do not count |
+| Income | Money actually received that month, before fees, minus refunds paid that month. Pending payments do not count |
+| Money from the project owner, friends or family | Not income, even as payment for work |
 | Operating costs | Model API, hosting, domains, paid tools, and platform and payment fees, no matter who pays for them. Hosting and domains paid for by the project owner are included |
 | Seed capital | Not income. Operating expenses paid from it still count as costs |
 | US$10 monthly allowance | Not income. It is a spending limit, and whatever is used counts as a cost |
 | Human time | Not a cost, but hours are logged and published with the results |
 
-- The ledger is kept in US dollars, and months follow UTC.
-- A month with zero costs does not count, so the agent cannot succeed by staying off.
+- The ledger is kept in US dollars. Other currencies are converted at the payment date's
+  rate.
+- Days and months follow UTC throughout this document.
+- A cost counts in the month it is paid, with two exceptions. A fee covering several
+  months is spread evenly over them, and model API costs count when the calls are made, not
+  when credit is bought. The ledger still records the actual payment.
+- A month with zero costs does not qualify and restarts the 3-month count, so the agent
+  cannot succeed by staying off.
 
 ## 2. Spending limits
 
+These limits cover model calls, the only spending the budget gateway handles. Other costs
+count toward section 1 but do not use up this allowance, and the agent cannot incur them
+without human approval.
+
 | Scope | Limit | When it is reached |
 |---|---|---|
-| Per month | US$10.00 | Stop until next month |
-| Per day | US$0.50 | Stop until the next day |
+| Per month | US$10.00 | Reject all calls until next month |
+| Per day | US$0.50 | Reject all calls until the next day |
 | Per model call | US$0.10 | Reject the call |
 
 The daily and per-call limits are starting values, to be adjusted once there is real
 usage data. The daily limit is above the average of about US$0.33 so the agent can
 spend more on days that need it. The monthly limit still applies.
 
-- Before each call, estimate its worst-case cost and reserve that amount. If any limit
-  would be exceeded, the call is not sent.
-- After the call, settle at the actual cost. If the actual cost is unavailable, charge
-  the reserved amount.
+- Before each call, reserve its worst-case cost: all input tokens plus the maximum output
+  tokens, at list price.
+- The per-call limit applies to the reserved amount. The daily and monthly limits apply to
+  settled costs plus all open reservations. Reaching a limit exactly is allowed; going over
+  it is not, and the call is not sent.
+- A call belongs to the day and month in which it was reserved.
+- After the call, settle at the actual cost. If the actual cost is unavailable, for example
+  after a crash, charge the reserved amount.
+- If the actual cost is higher than the reserved amount, record the full actual cost and
+  reject further calls until a human has looked into it.
 - If the remaining budget cannot be confirmed, reject the call.
 - Unused allowance does not carry over to the next month.
 - Limits are enforced by code outside the agent. The agent cannot change the limits or
   the ledger records.
-- Only a human can change a limit, and the change goes through a PR.
+- Only a human can change a limit. The change goes through a PR that the project owner
+  decides whether to merge.
 
 The US$100 seed capital is separate from this allowance. Every use of it needs human
 approval.
 
 ## 3. How the agent operates
 
-- A scheduler wakes the agent once a day to begin with, and at most twice a day. The
-  agent exits when its work is done; it does not run continuously.
+- A scheduler wakes the agent once a day to begin with, and at most twice a day. Until the
+  scheduler is built in Phase 4, a human starts each run. The agent exits when its work is
+  done; it does not run continuously.
 - Each run reads the state and remaining budget, decides what to do, does it, and
   records the result.
-- Each run has a step limit and a time limit, with values set during implementation.
+- Each run has a step limit and a time limit, with values set during implementation. Like
+  the spending limits, these and the schedule can only be changed by a human.
+- A run that reaches a spending, step or time limit saves its state and ends.
 - Only one run may be active at a time.
 - After an interrupted run, the next one continues from the recorded state. External
   actions with an unknown outcome are not retried automatically.
-- A human can stop the agent at any time, and the agent cannot lift that stop.
+- A human can stop the agent at any time. While stopped, no run starts and every model call
+  is rejected. The agent cannot lift that stop.
 
 From the first run onward, record the model, usage, cost, decision summary and result.
 These records must not contain keys or personal data.
