@@ -27,7 +27,10 @@ that month's operating costs.**
   calls are made, not when credit is bought. Fees for buying credit are ordinary costs. The
   ledger still records the actual payment.
 - A refund or chargeback of income or of a cost is applied to the months where the original
-  amount was counted, in the same proportions, not to the month of the refund. It does not restore any allowance in section 2.
+  amount was counted, not to the month of the refund. If it covers only part of the period,
+  such as the unused months of an annual plan, it is applied only to the months being
+  refunded. Otherwise it is split in the same proportions as the original amount.
+- A refund does not restore any allowance in section 2.
 - When a refund or a missed item changes an earlier month, that month is judged again.
 - A month with zero costs does not qualify and restarts the 3-month count, so the agent
   cannot succeed by staying off.
