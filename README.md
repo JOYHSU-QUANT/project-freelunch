@@ -15,6 +15,8 @@ Can an AI agent earn enough to pay its own bills?
 
 The agent decides what opportunities to pursue, what resources to request, and how to allocate its budget within externally enforced financial, safety, and permission limits.
 
+See the [experiment rules](docs/experiment-rules.md) (draft) for how success is measured, the spending limits, and how the agent operates.
+
 **Think. Build. Earn. Repeat.**
 
 ## Planned System Architecture

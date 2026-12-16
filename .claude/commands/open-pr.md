@@ -1,30 +1,34 @@
 ---
-description: 把當前分支對 main 開一個 PR，接著跑 review-loop
+description: Open a PR from the current branch to main, then run review-loop
 ---
 
-把當前分支對 `main` 開一個 GitHub PR：
+Open a GitHub PR from the current branch to `main`:
 
-(0) 確認帳號：`gh api user -q .login` 必須等於
-    `gh repo view --json owner -q .owner.login`。不同就停下來回報。
-    不要用 `gh auth status` 判斷，多帳號時看不出哪個在作用中。
-(1) 當前分支是 `main` 就停下來提醒我。
-(2) `gh pr list --head <當前分支> --json number,url`：已有 PR 就回報連結，不要重開。
-(3) `git fetch origin`，再看 `git log --oneline origin/main..HEAD`。
-    沒有領先的 commit 就停下來，不開空 PR。
-(4) 公開前檢查：`gitleaks git . --log-opts="origin/main..HEAD" --redact --no-banner`
-    必須沒有發現，並確認
-    `git log --format='%ae%n%ce' origin/main..HEAD | sort -u` 只有
-    `@users.noreply.github.com` 結尾的地址，或 GitHub 網頁操作用的 `noreply@github.com`。
-    任一項沒過就停下來，**不要 push**。
-(5) 推到 origin（必要時加 `-u`）。
-(6) 開 PR。body 先寫成暫存檔再用 `--body-file` 傳入，不要放進指令列：反引號會被 shell
-    當成指令執行，內文提到 commit 指令也會被 hook 誤擋。
-    `gh pr create --base main --head <當前分支> --title "<...>" --body-file <暫存檔>`
-    - **標題用英文**：conventional commit 風格、祈使句、72 字以內。送出前自己看一次，
-      出現中文就改掉。
-    - **body 用繁體中文**：剛跑完 commit-ready 出場輪就重用那份 PR 說明，否則依 (3)
-      的 commits 摘要改了什麼、為什麼。有對應 issue 時首行寫 `Closes #N`。
-    - PR 是公開的：不寫金鑰、本機路徑、IP、email 或個人資訊。
-(7) 回報 PR 連結，同一輪接著跑 `/review-loop`，不用停下來問。
+(0) Check the account: `gh api user -q .login` must equal
+    `gh repo view --json owner -q .owner.login`. If they differ, stop and report.
+    Do not use `gh auth status` for this; with several accounts it does not make clear
+    which one is active.
+(1) If the current branch is `main`, stop and tell me.
+(2) `gh pr list --head <current branch> --json number,url`: if a PR already exists, report
+    its link and do not open another.
+(3) `git fetch origin`, then look at `git log --oneline origin/main..HEAD`.
+    If there are no commits ahead, stop. Do not open an empty PR.
+(4) Pre-publish check: `gitleaks git . --log-opts="origin/main..HEAD" --redact --no-banner`
+    must report no findings, and
+    `git log --format='%ae%n%ce' origin/main..HEAD | sort -u` must list only addresses
+    ending in `@users.noreply.github.com`, or `noreply@github.com`, which GitHub uses for
+    actions on its website. If either check fails, stop and **do not push**.
+(5) Push to origin (add `-u` if needed).
+(6) Open the PR. Write the body to a temporary file and pass it with `--body-file`. Do not
+    put it on the command line: the shell would execute anything in backticks, and the hook
+    would wrongly block a body that mentions the commit command.
+    `gh pr create --base main --head <current branch> --title "<...>" --body-file <temp file>`
+    - **Title in English**: conventional commit style, imperative, at most 72 characters.
+      Read it once before sending, and rewrite it if it contains any Chinese.
+    - **Body in Traditional Chinese**: if the commit-ready exit round has just run, reuse its
+      PR description. Otherwise summarize what changed and why from the commits in (3).
+      If there is a matching issue, make the first line `Closes #N`.
+    - The PR is public: no keys, local paths, IPs, emails or personal information.
+(7) Report the PR link, then run `/review-loop` in the same turn without stopping to ask.
 
-標題、範圍或是否該先 rebase 有疑問時，停下來問我。
+If the title, the scope or whether to rebase first is unclear, stop and ask me.
