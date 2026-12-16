@@ -93,10 +93,11 @@ report it as a finding.
     - The PR author is the repo owner and the branch is in this repo:
       `gh pr view <n> --json author,isCrossRepository`. Someone else's PR is always
       "needs your decision".
-    - The PR does not change any of these: spending limits, ledger or budget gateway code, any
-      part of `docs/experiment-rules.md`, or this criterion. Check with
-      `gh pr diff <n> --name-only`. A PR that does is always "needs your decision", even if
-      everything else passes.
+    - The PR does not change any of these: a limit that only a human may change, wherever it is
+      written; ledger or budget gateway code; `docs/experiment-rules.md`; or this file. Moving
+      or deleting them counts as a change. Judge from the content of
+      `git diff origin/main...HEAD`, not only the file names. A PR that does, or might, is
+      always "needs your decision", even if everything else passes.
     - The loop converged; it did not stop because of the 5-round limit.
     - `git status --short` is empty and there are no unpushed commits.
     - The full test suite passes (quote the exit round's numbers; if there are no tests, say

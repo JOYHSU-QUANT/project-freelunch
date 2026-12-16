@@ -26,8 +26,9 @@ that month's operating costs.**
   months is spread evenly over the months it covers, and model API costs count when the
   calls are made, not when credit is bought. Fees for buying credit are ordinary costs. The
   ledger still records the actual payment.
-- A refund of a cost reduces costs in the month it is received.
-- If a missed income or cost item turns up later, the affected months are judged again.
+- A refund of a cost reduces that cost in the months where it was counted, not in the month
+  the refund arrives.
+- When a refund or a missed item changes an earlier month, that month is judged again.
 - A month with zero costs does not qualify and restarts the 3-month count, so the agent
   cannot succeed by staying off.
 
@@ -60,7 +61,7 @@ spend more on days that need it. The monthly limit still applies.
   run starts.
 - If the actual cost is higher than the reserved amount, record the full actual cost and
   reject further calls until a human lifts the block. The agent cannot lift it, and neither a
-  restart nor a new day or month does.
+  restart nor a new day or month does. Each lift is recorded with its time and reason.
 - If the remaining budget cannot be confirmed, reject the call.
 - Unused allowance does not carry over to the next month.
 - Limits are enforced by code outside the agent. The agent cannot change the limits or
