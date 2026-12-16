@@ -17,7 +17,7 @@ All code lives in `src/freelunch/`.
 | `llm` | Talks to a model provider: a fake one first, OpenRouter later | none of the others |
 | `budget` | The budget gateway: checks limits, stop and block, reserves, calls the model, settles | `ledger`, `llm` |
 | `agent` | The agent loop: reads state, decides, acts, records | `budget`, `state` |
-| `admin` | Commands for a human: create the ledger, stop, resume, lift a block, settle unrecorded costs, and record every entry that `budget` does not write | `ledger`, `state` |
+| `admin` | Commands for a human: create the ledger, stop, resume, lift a block, write the settlement and block for an unrecorded cost, and record every entry that `budget` does not write | `ledger`, `state` |
 | `__main__` | Starts a run: reads the key, builds the modules and connects them | all except `admin` |
 
 - Every model call goes through `budget`. Only `budget` and `__main__` may import `llm`, and
@@ -36,9 +36,9 @@ The first PR that adds these modules also adds a test that checks the imports in
 
 **Protected paths.** A PR that changes any of these needs the project owner's decision
 before it is merged: everything in `src/freelunch/` except `agent`, the tests of those
-protected modules and of the imports, model prices wherever they are stored, the run
-schedule, `docs/experiment-rules.md`, this document and `.claude/commands/review-loop.md`,
-which applies this rule.
+protected modules and of the imports with their fixtures, model prices wherever they are
+stored, the run schedule, `docs/experiment-rules.md`, this document and
+`.claude/commands/review-loop.md`, which applies this rule.
 
 ### Process isolation
 
@@ -93,7 +93,8 @@ process.
 - A reservation is open until a settlement with the same call ID exists.
 - A settlement or correction belongs to the UTC day and month of its reservation, whenever it
   is written. Other entries store the months they cover.
-- A correction is a signed difference that refers to the original entry.
+- A correction is a signed difference that refers to the original entry. Only the kinds in the
+  table can be corrected.
 - The stop and the block are separate. The latest stop or resume decides the stop; the latest
   block or lift decides the block. Neither changes the other, or any total. A stop, resume
   or lift needs a reason.
@@ -105,7 +106,8 @@ process.
   these.
 - Use `STRICT` tables, so that a money column cannot hold a fraction.
 - Use `synchronous=FULL`, so that a committed reservation survives a power loss.
-- Only `admin` creates a ledger. Opening one never creates it. A missing file, table, trigger
+- Only `admin` creates a ledger, and its file name must end in `.db`, which git ignores and the
+  pre-commit hook blocks. Opening a ledger never creates it. A missing file, table, trigger
   or first entry means the ledger cannot be read; it never means that nothing was spent.
 - Store times in UTC as ISO 8601 text in one fixed format, always with microseconds. Use
   timezone-aware datetimes everywhere.
@@ -145,10 +147,12 @@ When money or permissions are involved, anything uncertain is a refusal.
 
 - Unrecorded costs go to a file next to the ledger, one line per call, and are only appended.
   Its name starts with the ledger's file name, so git ignores it too. No run starts while
-  there are any. To clear them, a human runs an `admin` command that takes
-  the run lock and writes the missing settlement of each call, with a block if the cost is
-  above the reservation, then removes the file. A call that is already settled is skipped, so
-  the command can be repeated safely.
+  that file exists.
+- To clear it, a human runs an `admin` command that takes the run lock and settles each call
+  as in a normal call, with any block in the same transaction, then removes the file. A call
+  already settled at the same amount is skipped, so the command can be repeated safely.
+- If a line is incomplete, or does not match an open reservation or an equal settlement, the
+  command stops and keeps the file until a human supplies the correct amount for that call.
 - Every rejected call is logged with its reason.
 - Do not catch an exception unless the code handles it or raises a more specific one.
 - Before a real key is connected, add a check that compares the ledger with the provider's
