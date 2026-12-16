@@ -12,7 +12,7 @@ that month's operating costs.**
 
 | Item | How it is counted |
 |---|---|
-| Income | Money actually received that month, before fees and minus any later refunds. Pending payments do not count |
+| Income | Money actually received that month, before fees and minus any refunds or chargebacks, whenever they happen. Pending payments do not count |
 | Money from the project owner, friends or family | Not income, even as payment for work |
 | Operating costs | Model API, hosting, domains, paid tools, and platform and payment fees, no matter who pays for them. Hosting and domains paid for by the project owner are included |
 | Seed capital | Not income. Operating expenses paid from it still count as costs |
@@ -26,8 +26,8 @@ that month's operating costs.**
   months is spread evenly over the months it covers, and model API costs count when the
   calls are made, not when credit is bought. Fees for buying credit are ordinary costs. The
   ledger still records the actual payment.
-- A refund of income or of a cost is applied to the months where the original amount was
-  counted, not to the month of the refund. It does not restore any allowance in section 2.
+- A refund or chargeback of income or of a cost is applied to the months where the original
+  amount was counted, in the same proportions, not to the month of the refund. It does not restore any allowance in section 2.
 - When a refund or a missed item changes an earlier month, that month is judged again.
 - A month with zero costs does not qualify and restarts the 3-month count, so the agent
   cannot succeed by staying off.
