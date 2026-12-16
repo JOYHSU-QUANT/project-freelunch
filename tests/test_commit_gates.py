@@ -126,6 +126,7 @@ def test_pre_commit_blocks_a_public_email(repo):
         "LEDGER.DB",
         "ledger.db-backup",
         "ledger.db.bak",
+        "ledger.db~",
         "ledger.sqlite3.bak",
     ],
 )

@@ -20,7 +20,7 @@ done
 # Database names match broadly on purpose, to catch backups such as ledger.db-old.
 # quotePath=false: git would otherwise wrap a non-ASCII path in quotes.
 blocked="$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR |
-    grep -iE '(^|/)(\.env(\..+)?|settings\.local\.json|[^/]+\.(pem|key)|[^/]+\.(db3?([-.][^/]*)?|sqlite[^/]*))$' |
+    grep -iE '(^|/)(\.env(\..+)?|settings\.local\.json|[^/]+\.(pem|key)|[^/]+\.(db|sqlite)[^/]*)$' |
     grep -vE '(^|/)\.env\.example$')"
 if [ -n "$blocked" ]; then
     echo "pre-commit: these files must not be committed:" >&2

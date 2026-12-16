@@ -17,7 +17,7 @@ All code lives in `src/freelunch/`.
 | `llm` | Talks to a model provider: a fake one first, OpenRouter later | none of the others |
 | `budget` | The budget gateway: checks limits, stop and block, reserves, calls the model, settles | `ledger`, `llm` |
 | `agent` | The agent loop: reads state, decides, acts, records | `budget`, `state` |
-| `admin` | Commands for a human: create the ledger, stop, resume, lift a block, and record income, refunds, other costs and corrections | `ledger` |
+| `admin` | Commands for a human: create the ledger, stop, resume, lift a block, settle unrecorded costs, and record every entry that `budget` does not write | `ledger`, `state` |
 | `__main__` | Starts a run: reads the key, builds the modules and connects them | all except `admin` |
 
 - Every model call goes through `budget`. Only `budget` and `__main__` may import `llm`, and
@@ -35,10 +35,10 @@ All code lives in `src/freelunch/`.
 The first PR that adds these modules also adds a test that checks the imports in `src/`.
 
 **Protected paths.** A PR that changes any of these needs the project owner's decision
-before it is merged: everything in `src/freelunch/` except `agent`, the tests for it and for
-the imports, model prices wherever they
-are stored, the run schedule, `docs/experiment-rules.md`, this document and
-`.claude/commands/review-loop.md`, which applies this rule.
+before it is merged: everything in `src/freelunch/` except `agent`, the tests of those
+protected modules and of the imports, model prices wherever they are stored, the run
+schedule, `docs/experiment-rules.md`, this document and `.claude/commands/review-loop.md`,
+which applies this rule.
 
 ### Process isolation
 
@@ -58,10 +58,11 @@ process.
 1. Take the run lock. It is an operating system file lock, so a crash releases it. If it
    cannot be taken, do not start.
 2. Open the ledger and check it. If that fails, do not start.
-3. Settle every reservation left open by an earlier run at its reserved amount. This is safe
-   only because the lock proves that no other run is active.
-4. If there is a stop, a block or an unrecorded-cost marker (see [Errors](#errors)), do not
-   start. Otherwise start the agent.
+3. If there is a stop, a block or an unrecorded cost (see [Errors](#errors)), do not start.
+4. Settle every reservation left open by an earlier run at its reserved amount. This is safe
+   only because the lock proves that no other run is active, and step 3 that no actual cost
+   is waiting to be recorded.
+5. Start the agent.
 
 ## Money
 
@@ -84,7 +85,7 @@ process.
 | Reservation | Until it is settled | No |
 | Settlement | Yes | As a cost |
 | Correction of a settlement | Only if it raises the cost | Yes |
-| Correction of another entry | No | Yes |
+| Correction of an other cost, income or refund | No | Yes |
 | Credit purchase | No | No, only its fee does, as an other cost |
 | Other cost, income, refund | No | Yes |
 | Stop, resume, block, lift | No | No |
@@ -140,8 +141,14 @@ When money or permissions are involved, anything uncertain is a refusal.
 | The request provably never left, for example the connection was refused | Settle at zero |
 | Anything else without a usable cost: a timeout, a dropped connection, an error response, or a cost that is missing, negative, not a number, or zero for a paid model | Settle at the reserved amount |
 | The actual cost is above the reservation | Record the full cost and block further calls |
-| The settlement cannot be written | Refuse every further call, and write the actual cost to an unrecorded-cost marker file next to the ledger. No run starts until a human has recorded the cost with `admin`, which then removes the marker |
+| The settlement cannot be written | Refuse every further call, and save the call ID and the amount to settle as an unrecorded cost |
 
+- Unrecorded costs go to a file next to the ledger, one line per call, and are only appended.
+  Its name starts with the ledger's file name, so git ignores it too. No run starts while
+  there are any. To clear them, a human runs an `admin` command that takes
+  the run lock and writes the missing settlement of each call, with a block if the cost is
+  above the reservation, then removes the file. A call that is already settled is skipped, so
+  the command can be repeated safely.
 - Every rejected call is logged with its reason.
 - Do not catch an exception unless the code handles it or raises a more specific one.
 - Before a real key is connected, add a check that compares the ledger with the provider's
@@ -155,8 +162,8 @@ When money or permissions are involved, anything uncertain is a refusal.
 - Code in `budget` and `ledger` needs tests for at least: exactly at a limit, one micro-USD
   over it, a crash between reservation and settlement, simultaneous calls, a call that
   settles on the next UTC day or month, a cost above the reservation, a missing ledger file,
-  a settlement that cannot be written, a block during a stop, and the stop and block
-  surviving a restart.
+  a settlement that cannot be written and its recovery, a block during a stop, and the stop
+  and block surviving a restart.
 
 ## Dependencies and checks
 
