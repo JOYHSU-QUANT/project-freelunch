@@ -1,35 +1,42 @@
 # Project FreeLunch
 
-實驗：一個 AI agent 能不能賺到足夠的錢付自己的帳單。目標、預算與規劃中的架構見
-[README.md](README.md)。目前還沒有應用程式碼，README 的架構圖是計畫，不是現況。
+An experiment: can an AI agent earn enough to pay its own bills? See
+[README.md](README.md) for the goal, budget and planned architecture. There is no
+application code yet; the README's architecture diagram is a plan, not the current state.
 
-## 公開 repo
+## Public repo
 
-這個 repo 是公開的，`.claude/` 也會進 git。commit、PR、issue 都視為對外發布。
+This repo is public, and `.claude/` is committed too. Treat every commit, PR and issue as
+published.
 
-- 不寫入金鑰、密碼、錢包地址、伺服器 IP、email、真實姓名或本機路徑。
-- 不讀也不印出 `.env` 或金鑰檔的值；需要確認時只看欄位是否存在。
-  不要請使用者把金鑰貼進對話。
-- 新增設定欄位時，同步更新 `.env.example`，只放欄位名，不放值。
-- 資安漏洞直接告訴使用者，不開公開 issue。
+- Never write keys, passwords, wallet addresses, server IPs, emails, real names or local
+  paths into it.
+- Never read or print values from `.env` or key files. If you need to check one, only check
+  whether a field exists. Never ask the user to paste a key into the conversation.
+- When adding a config field, update `.env.example` as well, with the field name only and
+  no value.
+- Report security vulnerabilities directly to the user. Do not open a public issue.
 
-## 花錢與對外動作
+## Spending and external actions
 
-- 呼叫付費 API 的批次或實驗，先估費用並問使用者剩多少額度，同意後才跑。
-  每月總額度只有 US$10。
-- 動用種子資金、付款、部署、啟動自主 agent、對外開放服務：每次都要先問。
-- 預算、權限與核准的限制由 agent 以外的程式強制執行，不能只寫在 prompt 裡，
-  也不能讓 agent 自己修改。
+- Before running a batch or experiment that calls a paid API, estimate the cost, ask the
+  user how much credit is left, and run it only after they agree. The total allowance is
+  only US$10 a month.
+- Using seed capital, making payments, deploying, starting the autonomous agent, or
+  exposing a service publicly: ask first, every time.
+- Budget, permission and approval limits are enforced by code outside the agent. They must
+  not exist only in a prompt, and the agent must not be able to change them.
 
-## 工作流程
+## Workflow
 
-- 不直接在 `main` 上 commit，從最新的 `main` 開分支。
-- commit 走 `/commit-ready`，開 PR 走 `/open-pr`，接著跑 `/review-loop`。
-- 不用 `--no-verify` 或 `--admin` 繞過檢查。
-- PR 與 issue 的標題用英文，內文用繁體中文；commit 標題用英文。
-- 照實回報：沒跑的測試、跳過的步驟、失敗的結果都要說。
+- Never commit directly on `main`. Branch from the latest `main`.
+- Commit through `/commit-ready`, open PRs through `/open-pr`, then run `/review-loop`.
+- Never bypass checks with `--no-verify` or `--admin`.
+- Write PR and issue titles in English and their bodies in Traditional Chinese. Write commit
+  titles in English.
+- Report honestly: say which tests were not run, which steps were skipped and what failed.
 
-重新 clone 後執行一次，啟用本機的金鑰掃描（需要先安裝 gitleaks）：
+Run this once after a fresh clone to enable the local secret scan (requires gitleaks):
 
 ```bash
 git config core.hooksPath .githooks

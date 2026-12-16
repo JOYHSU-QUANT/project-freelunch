@@ -1,89 +1,105 @@
 ---
 name: commit-ready
-description: project-freelunch 的 commit 前流程：公開 repo 資安檢查、測試覆蓋／審查／文件稽核、打包一次提問、simplify、ruff、pytest、中文 PR 說明，最後執行 commit。每次 commit 前都要跑（hook 會擋直接 `git commit`）。由 /review-loop 呼叫時有較輕的 loop mode。
+description: "Pre-commit workflow for project-freelunch: public-repo security check, audit of test coverage, code and docs, one batched question, simplify, ruff, pytest, a PR description in Traditional Chinese, and finally the commit. Run it before every commit (a hook blocks direct `git commit`). Has a lighter loop mode for when /review-loop calls it."
 ---
 
 # commit-ready
 
-兩種模式：
+Two modes:
 
-- **Standalone mode**（預設）：完整流程，需要使用者確認的事**打包成一次提問**。
-- **Loop mode**：由 `/review-loop` 呼叫（呼叫方會註明 loop mode，以及是否為「出場輪」）。
-  跳過 loop 已涵蓋的關卡，**全程不提問**；例外是資安檢查，它沒過就停下回報。
+- **Standalone mode** (default): the full workflow. Everything that needs the user's
+  confirmation is **batched into one question**.
+- **Loop mode**: called by `/review-loop` (the caller states that it is loop mode, and whether
+  this is the "exit round"). It skips the gates the loop already covers and **never asks
+  questions**. The exception is the security check: if it fails, stop and report.
 
-`.claude/hooks/require_commit_ready.py` 會擋直接 `git commit`。最後一步寫入的 token
-有效 10 分鐘，第一次 commit 失敗可以在時間內重試。流程中途不要自己 commit。
+`.claude/hooks/require_commit_ready.py` blocks direct `git commit`. The token written in the
+last step is valid for 10 minutes, so a failed first commit can be retried within that time.
+Do not commit partway through the workflow.
 
-**Untracked 盲區**：`git diff HEAD` 看不到 untracked 檔案。新建檔案後立刻
-`git add -N <file>`，後面的步驟才看得到它。
+**Untracked blind spot**: `git diff HEAD` does not show untracked files. Run
+`git add -N <file>` right after creating a file so the later steps can see it.
 
-兩種模式都先看 `git branch --show-current`：在 `main` 上就停下來，先開分支。
+Both modes start with `git branch --show-current`: if it is `main`, stop and create a branch
+first.
 
 ## Standalone mode
 
 ### 1. Commit title
 
-看 `git diff HEAD`，提一個英文標題：`type(scope): short imperative description`，
-72 字以內，風格參考 `git log --oneline -10`。列給使用者看，可接受或修改。
+Look at `git diff HEAD` and propose an English title:
+`type(scope): short imperative description`, at most 72 characters, following the style of
+`git log --oneline -10`. Show it to the user, who can accept or change it.
 
-### 2. 稽核（唯讀，先不改任何東西）
+### 2. Audit (read-only; change nothing yet)
 
-a. **測試覆蓋**：新增或改動的邏輯（分支、狀態轉移、錯誤處理）哪些沒有測試。
-   碰到預算、帳本、權限、付款的邏輯，缺測試一律列出。
-b. **Code review**：對改動跑 `/code-review medium`。純文件改動可略過。
-c. **文件**：用 `git ls-files '*.md'` 比對 diff，找出過時的說明、壞掉的路徑。
+a. **Test coverage**: which new or changed logic (branches, state transitions, error handling)
+   has no tests. Always list missing tests for logic that touches the budget, ledger,
+   permissions or payments.
+b. **Code review**: run `/code-review medium` on the changes. May be skipped for docs-only
+   changes.
+c. **Docs**: compare `git ls-files '*.md'` with the diff to find outdated statements and broken
+   paths.
 
-### 3. 打包一次提問
+### 3. Ask one batched question
 
-三份清單各附一行說明，一次問完，並標明建議處理哪幾項。三份都空就直接到步驟 5。
+Give each item in the three lists a one-line explanation, ask about everything at once, and
+mark which items you recommend handling. If all three lists are empty, go straight to step 5.
 
-### 4. 處理確認的項目
+### 4. Handle the confirmed items
 
-補測試（新檔立刻 `git add -N`）、修 findings、更新文件。
+Add tests (`git add -N` new files immediately), fix findings and update docs.
 
 ### 5. Simplify + lint
 
-改動含程式碼時跑 `/simplify`，再對改動的 Python 檔跑：
+If the changes include code, run `/simplify`, then run this on the changed Python files:
 
 ```bash
 git diff --name-only --diff-filter=d -z HEAD -- '*.py' | xargs -0 -r python -m ruff check --fix
 ```
 
-修不掉的違規列出來，不擋流程。ruff 沒安裝就跳過並告知使用者。
+List violations that cannot be fixed; they do not block the workflow. If ruff is not installed,
+skip it and tell the user.
 
-### 6. 測試
+### 6. Tests
 
-`python -m pytest -q`。有失敗就貼出輸出並**停下**。專案還沒有測試時照實說
-「沒有測試可跑」，不要寫成通過。
+`python -m pytest -q`. If anything fails, paste the output and **stop**. If the project has no
+tests yet, say "no tests to run"; do not report it as a pass.
 
-### 7. PR 說明（繁體中文）
+### 7. PR description (in Traditional Chinese)
 
-- **問題**：修改前的錯誤行為或缺口，含觸發條件與後果。
-- **修法**：改了什麼、為什麼能解決。
-- **測試**：新增或修改了哪些測試，各驗證什麼。
+Use these Chinese headings:
 
-純測試的 diff 只寫「測試」；純文件或設定的 diff 寫「改動」與「原因」即可。
+- **問題** (problem): the wrong behavior or gap before the change, including what triggers it
+  and its consequences.
+- **修法** (fix): what changed and why it solves the problem.
+- **測試** (tests): which tests were added or changed and what each one verifies.
 
-### 8. 公開 repo 資安檢查
+For a tests-only diff, write only 「測試」. For a docs-only or config-only diff, 「改動」
+(changes) and 「原因」 (reason) are enough.
 
-這個 repo 是公開的，`.claude/` 也會進 git。先 stage 要提交的檔案（逐一列路徑，
-不用 `git add -A`），再檢查：
+### 8. Public-repo security check
 
-1. `git config core.hooksPath` 必須是 `.githooks`；不是就先
-   `git config core.hooksPath .githooks`，否則 pre-commit 掃描不會跑。
-2. `git diff --cached --name-only` 的每個檔案都該公開。不得包含 `.env`、
-   `settings.local.json`、資料庫、log、執行紀錄或 memory 檔案。
-3. 讀 staged diff，找掃描工具認不出的內容：密碼、錢包地址、伺服器 IP 或主機名、
-   真實姓名、email、本機路徑、個人帳務或求職資訊。
-4. 改到 `.claude/settings.json`、`.claude/hooks/`、`.githooks/` 或
-   `.github/workflows/` 時，在回報中單獨點名：這些會在別人的機器或 CI 上執行指令。
+This repo is public, and `.claude/` is committed too. Stage the files to commit first (list
+each path; do not use `git add -A`), then check:
 
-有疑慮就移出 staged 並停下問使用者。回報只寫檔名、行號和類型，不印出值。
+1. `git config core.hooksPath` must be `.githooks`. If it is not, first run
+   `git config core.hooksPath .githooks`; otherwise the pre-commit scan will not run.
+2. Every file in `git diff --cached --name-only` should be public. The list must not include
+   `.env`, `settings.local.json`, databases, logs, run records or memory files.
+3. Read the staged diff for things the scanner cannot recognize: passwords, wallet addresses,
+   server IPs or hostnames, real names, emails, local paths, and personal financial or
+   job-search information.
+4. If `.claude/settings.json`, `.claude/hooks/`, `.githooks/` or `.github/workflows/` changed,
+   call it out separately in the report: these run commands on other people's machines or in CI.
+
+If in doubt, unstage the file, stop and ask the user. Report only the file name, line number
+and type, never the value.
 
 ### 9. Commit
 
-測試通過、資安檢查通過後，**分兩次工具呼叫**（hook 在指令執行前檢查 token，
-串在一起會被擋）：
+After the tests and the security check pass, use **two separate tool calls** (the hook checks
+the token before the command runs, so chaining them gets blocked):
 
 ```bash
 touch "$(git rev-parse --absolute-git-dir)/commit-ready.token"
@@ -93,24 +109,26 @@ touch "$(git rev-parse --absolute-git-dir)/commit-ready.token"
 git commit -m "<title>"
 ```
 
-pre-commit 會檢查作者 email、禁止提交的檔名，並用 gitleaks 掃 staged diff。被擋時：
+The pre-commit hook checks the author email, rejects forbidden file names and scans the staged
+diff with gitleaks. If it blocks the commit:
 
-- **不用 `--no-verify`**，也不印出被標記的值。
-- 是真的就從改動中移除。若那把 key 曾經 commit 或 push 過，請使用者立刻撤銷並換新，
-  只刪掉檔案內容沒有用。
-- 確認是誤報，才把 fingerprint 加進 `.gitleaksignore` 並註明原因，而且要告訴使用者。
+- **Never use `--no-verify`**, and never print the flagged value.
+- If the finding is real, remove it from the changes. If that key was ever committed or pushed,
+  ask the user to revoke and replace it immediately; deleting it from the file is not enough.
+- Only if it is a confirmed false positive, add its fingerprint to `.gitleaksignore` with the
+  reason, and tell the user.
 
 ## Loop mode
 
-**中間輪**：
+**Intermediate round**:
 
-1. 標題自己決定。
-2. 覆蓋缺口直接補測試。
-3. 跳過 code review，由 review-loop 負責。
-4. Simplify + lint。
-5. 只跑改動範圍的測試；失敗就貼輸出並停下。
-6. 跳過文件稽核與 PR 說明。
-7. 資安檢查與 commit 同步驟 8、9，不可省略。
+1. Choose the title yourself.
+2. Add tests for coverage gaps directly.
+3. Skip the code review; review-loop handles it.
+4. Simplify + lint.
+5. Run only the tests for the changed area. If any fail, paste the output and stop.
+6. Skip the docs audit and the PR description.
+7. Run the security check and commit as in steps 8 and 9. Neither may be skipped.
 
-**出場輪**：跑中間輪的步驟，另外加上全量測試、直接更新過時文件，並產出涵蓋
-**整個分支 diff** 的 PR 說明。
+**Exit round**: run the intermediate round's steps, plus the full test suite, update outdated
+docs directly, and write a PR description covering the **whole branch diff**.
