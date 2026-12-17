@@ -1,0 +1,142 @@
+# Phase 1 · Agent Core
+
+**Status** — Draft
+
+Implement the [experiment rules](../experiment-rules.md) using the [architecture](../architecture.md)
+and [ledger rules](../ledger.md).
+
+## Scope
+
+| Area | Acceptance |
+|---|---|
+| Local run | A human initializes a test ledger and runs the agent. |
+| Demo | It shows one settled fake-model call, one rejected over-limit call, and a saved run record of both. |
+| Controls and recovery | The [PR acceptance](#pr-acceptance) and [required architecture tests](../architecture.md#tests) pass for the fake-model path. |
+
+| Deferred | Until |
+|---|---|
+| Real OpenRouter calls | [Next milestone](../../README.md#roadmap) |
+| Code execution, file-writing tools, MCP, memory, scheduling, deployment, and dashboard | Later phases |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Human[Human] --> Start["__main__ · Start run"]
+    Human --> Admin["admin · Ledger and controls"]
+    Start --> Agent["agent · Run loop"]
+    Start --> Budget
+    Start --> Model
+    Start --> State[("state · Progress, run log, lock")]
+    Start --> Ledger[("ledger · Test ledger")]
+    Agent --> State
+    Agent --> Budget["budget · Reserve and settle"]
+    Budget --> Ledger
+    Budget --> Model["llm · Fake model"]
+    Admin --> State
+    Admin --> Ledger
+```
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant B as Budget gateway
+    participant L as Test ledger
+    participant M as Fake model
+
+    A->>B: Request model call
+    B->>L: Check stop, block, and limits, then reserve if allowed
+    alt Call rejected
+        L-->>B: Refusal reason
+        B-->>A: Reject with typed reason
+        A->>A: Write reason to run log
+    else Call allowed
+        L-->>B: Reservation committed
+        B->>M: Send request once with timeout
+        M-->>B: Result or error
+        B->>L: Settle and record any overrun block atomically
+        alt Settlement written
+            B-->>A: Call outcome
+        else Settlement write failed
+            B->>B: Save unrecorded cost and refuse further calls
+            B-->>A: Settlement failure with call ID and amount
+            A->>A: Write failure to run log and exit
+        end
+    end
+```
+
+## PR plan
+
+```mermaid
+flowchart LR
+    PR1["1 · Test ledger"] --> PR2["2 · Budget gateway"]
+    PR2 --> PR3["3 · Recovery and administration"]
+    PR3 --> PR4["4 · Local agent run"]
+```
+
+| PR | Deliverable |
+|---|---|
+| 1 | Append-only SQLite ledger, run lock, test-ledger initialization, opening spend, and stop/block controls |
+| 2 | Fake model, reservation, model call, settlement, rejection reasons, and saving unrecorded costs |
+| 3 | Startup recovery, unrecorded-cost repair, ledger restore, and remaining human ledger entries |
+| 4 | Manual entry point, step and time limits, agent loop, progress, and run records |
+
+### PR acceptance
+
+| PR | Check | Passes when |
+|---|---|---|
+| 1–4 | Imports | Tests enforce the [module boundaries](../architecture.md#modules) for every module added so far. |
+| 1 | Append-only | Updates, deletes, replacements, and duplicate settlements are rejected. |
+| 1 | Opening the ledger | A missing ledger and both test/live mark mismatches are rejected. |
+| 1 | Real-provider mismatch | The test uses a stand-in configuration marked as a real provider and calls no real API. |
+| 1 | Other ledger rules | Invalid file names, backward time, invalid corrections, and missing reasons are rejected. |
+| 1 | Existing files | Create refuses when a ledger, companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
+| 1 | Controls | A block can be recorded while stopped. |
+| 1 | Interrupted creation | No run can start, and repeating the command succeeds despite leftover temporary files. |
+| 1 | Resume and lift | Both are refused before opening spend or without the run lock. |
+| 1 | Stop | It works while another process holds the run lock. |
+| 1 | Opening-spend amounts | Negative differences, a daily amount above the monthly amount, and zero totals are stored as the [ledger rules](../ledger.md#create-or-restore) require. |
+| 1 | Opening-spend conditions | It is refused without the run lock, while not stopped, or if the UTC day changes. |
+| 2 | Approved models | Unapproved models are rejected, and the fake model has a nonzero price. |
+| 2 | Rejection reasons | Every cause available in this PR returns its own typed reason. |
+| 2 | Limits | The exact limit passes and one micro-USD over is rejected. |
+| 2 | Concurrency | Concurrent reservations cannot exceed a limit. |
+| 2 | UTC rollover | A settlement uses its reservation's day and month. |
+| 2 | Provider errors | Each settles as the [error rules](../architecture.md#errors) require. |
+| 2 | Unusable costs | Missing, negative, nonnumeric, boolean, non-finite, and paid-model zero costs settle at the reservation. |
+| 2 | Overrun | The full cost and block details are recorded, and further calls are blocked. |
+| 2 | Failed settlement | The unrecorded cost is saved and further calls are refused. |
+| 2 | Failed save | An unrecorded cost that cannot be saved ends the process with its call ID and amount. |
+| 3 | Crash recovery | Open reservations settle at their reserved amounts. |
+| 3 | Repair | Unrecorded costs are settled after a failed settlement. |
+| 3 | Human entries | Other costs, income, refunds, credit purchases, and corrections are recorded in the right months. |
+| 3 | Test/live mark | Replacing or restoring cannot change it. |
+| 3 | Replacement | An existing unrecorded-cost file is archived with the old ledger. |
+| 3 | Repeated replacement | Each replacement succeeds without overwriting earlier archives. |
+| 3 | Interrupted replacement | Create refuses while archived files exist, and repeating the command keeps the mark. |
+| 3 | Interrupted restore | A repeated command shows every archived unrecorded-cost file, grouped by reservation month. |
+| 3 | Restored backup | Opening spend from before the latest restore does not allow resume or lift. |
+| 4 | Full path | A fake-model run completes and logs rejection reasons. |
+| 4 | Startup | A second active run, stop, block, or unrecorded costs prevent both recovery and a run. |
+| 4 | Failed startup | An unreadable ledger, a mark mismatch, or a failed recovery write prevents the run. |
+| 4 | Run limits | `budget` refuses steps and calls past the step or time limit with a typed reason, and the run saves state and exits. |
+| 4 | Rejections | Only a per-call limit rejection lets the run continue. |
+| 4 | Failed record | The run makes no further model calls and exits with an error. |
+| 4 | Interrupted call | Its outcome is logged as unknown, and asking again uses a new reservation. |
+| 4 | Restart | Stop and block persist, and the agent resumes from recorded state. |
+
+### Completion
+
+| Item | Rule |
+|---|---|
+| Phase 1 | It closes after all four PRs merge and the acceptance checks pass. |
+| Merge decision | All four PRs are expected to touch [protected paths](../architecture.md#protected-paths), so the project owner decides. |
+
+## Decisions and prerequisites
+
+| Item | When |
+|---|---|
+| Confirm the fake-model completion criteria and PR order | Before PR 1 |
+| Set the call timeout in `budget/limits.py` and the approved model list | In PR 2 |
+| Set the step and run time limits in `budget/limits.py` | In PR 4 |
+| Check the applicable [process isolation and provider prerequisites](../architecture.md#process-isolation) | Before connecting a real key or enabling agent code execution or file writes |
