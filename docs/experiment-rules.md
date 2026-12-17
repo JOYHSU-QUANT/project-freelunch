@@ -35,7 +35,10 @@ In each of **three consecutive calendar months**, received income must cover ope
 | Refund for part of a period | Use only the affected months. |
 | Other refunds | Split them in the original proportions. |
 | Model allowance | Refunds never restore it. |
-| Currency | Keep the ledger in USD. |
+
+| Currency | Rule |
+|---|---|
+| Ledger | Keep it in USD. |
 | Conversion | Use the payment-date rate and record its source. |
 
 ## 2. Spending limits
@@ -62,22 +65,25 @@ flowchart LR
 
 | Reserve and check | Rule |
 |---|---|
-| Price | Use the list price of the most expensive eligible model. |
+| Price | Use the list price of the most expensive model the request may be routed to. |
+| Approved models | Reject a request that could use a model outside the approved list. |
 | Worst case | Include all input tokens, maximum output tokens including reasoning, and any other possible charge. |
 | Retries | Reserve again for each one. |
 | Per-call limit | Apply it to the reservation. |
 | Daily and monthly limits | Apply them to settled costs plus open reservations. |
 | Boundary | Exactly at the limit is allowed. |
 | Uncertain budget | Reject the call if the remaining budget cannot be confirmed. |
-| Unused allowance | It expires at month end. |
 
 | Settle and block | Rule |
 |---|---|
 | Period | Use the reservation's day and month. |
 | Amount | Charge the actual cost, or the reservation if the cost is unavailable. |
+| Zero cost | Treat a zero cost reported for a paid model as unavailable. |
+| Never sent | Settle at zero only if the request provably never left. |
 | After a crash | On startup, settle open reservations at their reserved amounts. |
-| Overrun | Record the full cost and reject further calls. |
-| Lifting a block | Only a human can lift it, with the time and reason recorded. |
+| Overrun | Record the full cost and block further calls. |
+| Lifting a block | Only a human can lift it. |
+| Lift record | Record the time and reason. |
 | Persistence | Restarts and calendar rollover preserve the block. |
 
 | Control | Rule |
@@ -87,6 +93,7 @@ flowchart LR
 | Changes | A human changes limits via a PR the project owner decides whether to merge. |
 | Non-model costs | They count toward success but use none of the model allowance. |
 | Agent's non-model costs | Each requires human approval. |
+| Unused allowance | It expires at month end. |
 | Seed capital | Each use of the separate US$100 requires human approval. |
 
 ## 3. How the agent operates
@@ -96,29 +103,35 @@ flowchart LR
     Start["Start"] --> Read["Read state and remaining budget"]
     Read --> Act["Decide and act"]
     Act --> Record["Record result"]
-    Record --> Done{"Work done or limit reached?"}
+    Record --> Done{"Work done or must exit?"}
     Done -->|No| Read
     Done -->|Yes| Save["Save state and exit"]
 ```
 
 | Area | Rule |
 |---|---|
-| Start | A human starts runs until Phase 4. |
-| Schedule | Start with one scheduled run a day and allow at most two. |
+| Start | A human starts every run until Phase 4 delivers scheduling. |
+| Schedule | Initially schedule one run a day, and never more than two. |
 | Concurrency | Allow only one active run. |
-| Run limits | Exit at a spending, step, or time limit. |
+| Step | One step is one pass of the loop, with at most one model call. |
+| Run limits | Save state and exit at a daily, monthly, step, or time limit. |
+| Per-call rejection | The run may continue after a call exceeds the per-call limit, and the attempt uses up the step. |
+| Other rejections | Save state and exit. |
 | Limit values | Set step and time limits during implementation. |
 | Limit and schedule changes | Only a human can change step limits, time limits, or the schedule. |
 | Resume | Continue from recorded state after interruption. |
-| Unknown outcomes | Do not retry those external actions automatically. |
+| Unknown outcomes | Do not automatically retry an external action whose outcome is unknown. |
+| Interrupted model call | Log its outcome as unknown, after which the agent may ask again as a new call with a new reservation. |
 | Stop | A human can stop the agent at any time, preventing new runs and model calls. |
-| Stop persistence | A stop survives restart, and the agent cannot lift it. |
+| Stop persistence | A stop survives restart. |
+| Lifting a stop | Only a human can lift it. |
 | Run record | From the first run, log the model, usage, cost, decision summary, and result. |
+| Failed record | If the run log or progress cannot be saved, make no further model calls and exit with an error. |
 | Privacy | Keep keys and personal data out of records. |
 
 ## 4. Technology
 
-| Area | Choice |
+| Area | Choice or rule |
 |---|---|
 | Runtime and storage | Python and SQLite |
 | Provider | OpenRouter with separate development and live keys |

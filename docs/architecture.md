@@ -10,10 +10,10 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 
 | Module | Responsibility | May import |
 |---|---|---|
-| `ledger` | Money entries, control events, and totals | — |
+| `ledger` | Money entries, control events, totals, and the unrecorded-cost file format | — |
 | `state` | Progress, run log, and run lock | — |
 | `llm` | Fake model first, then OpenRouter | — |
-| `budget` | Limit checks, reservations, model calls, and settlements | `ledger`, `llm` |
+| `budget` | Approved models and prices, limit checks, reservations, model calls, and settlements | `ledger`, `llm` |
 | `agent` | Reads state, decides, acts, and records | `budget`, `state` |
 | `admin` | Human commands for the ledger and controls | `ledger`, `state` |
 | `__main__` | Starts runs and wires the modules | All except `admin` |
@@ -23,14 +23,19 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Model calls | Every call goes through `budget`. |
 | Call types | `budget` owns the request and response types used by `agent`. |
 | Agent reads | `agent` reads the remaining allowance, stop, and block through `budget`. |
-| Agent limits | `agent` cannot write the ledger, change limits, lift controls, supply a time, or record income. |
+| Agent restrictions | `agent` cannot write the ledger, change limits, lift controls, supply a time, or record income. |
 | Admin commands | `admin` creates or restores the ledger, stops, resumes, lifts blocks, and settles unrecorded costs with any required block. |
 | Other entries | `admin` records every entry that `budget` does not write. |
-| Clock | `__main__` chooses the clock the modules use. |
-| API key access | Only `__main__` reads the key, and it passes the key only to the `llm` client. |
+| Clock | `__main__` and `admin` each choose the clock for the modules they use. |
+| API key access | Only `__main__` reads the key. |
+| API key use | `__main__` passes the key only to the `llm` client. |
 | API key exposure | Never log or store the key, or pass it to `agent`. |
 | Limits | Keep all limits, including step, time, and call timeout, in `src/freelunch/budget/limits.py`. |
-| Limit changes | Changes require a PR, and environment or database values cannot override them. |
+| Limit changes | Every change requires a PR. |
+| Limit overrides | Environment and database values cannot override limits. |
+| Step permission | `agent` gets permission from `budget` before each step, including steps without a model call. |
+| Step and time limits | `budget` counts from zero for each run and refuses steps and calls past either limit. |
+| Remaining time | `budget` refuses a call whose full timeout does not fit in the remaining run time. |
 | Import test | The first PR adding these modules also tests imports in `src/`. |
 
 ### Protected paths
@@ -40,8 +45,8 @@ The project owner decides whether to merge a PR that changes any of these.
 | Area | Protected paths or content |
 |---|---|
 | Runtime | Everything under `src/freelunch/` except `agent` |
-| Tests | Tests and fixtures for those modules and the import rules |
-| Money controls | Model prices and any code that writes the ledger or enforces a limit, wherever it lives |
+| Tests | Tests and fixtures for the protected runtime modules and the import rules |
+| Money controls | Approved models, model prices, and any code that writes the ledger or enforces a limit, wherever it lives |
 | Schedule | The run schedule, wherever it lives |
 | Checks | Any file that configures or runs a check, including those below |
 | Check folders | `.github/`, `.githooks/` |
@@ -49,6 +54,7 @@ The project owner decides whether to merge a PR that changes any of these.
 | Git and secret scan | `.gitattributes`, `.gitignore`, `.gitleaks.toml`, `.gitleaksignore` |
 | Workflow | Any file that sets workflow rules, including all of `.claude/`, `CLAUDE.md`, and `docs/development-workflow.md` |
 | Rules | `docs/experiment-rules.md`, `docs/architecture.md`, and `docs/ledger.md` |
+| Phase plans | Everything under `docs/plans/` |
 
 ### Process isolation
 
@@ -70,7 +76,8 @@ flowchart TD
     Lock{"OS run lock acquired?"} -->|Yes| Ledger{"Ledger valid and mark matches model?"}
     Ledger -->|Yes| Clear{"Free of stop, block, and unrecorded costs?"}
     Clear -->|Yes| Recover["Settle earlier open reservations at reserved amounts"]
-    Recover --> Start["Start agent"]
+    Recover -->|Written| Start["Start agent"]
+    Recover -->|Write fails| Refuse
     Lock -->|No| Refuse["Refuse run"]
     Ledger -->|No| Refuse
     Clear -->|No| Refuse
@@ -87,6 +94,7 @@ flowchart TD
     Check -->|Yes| Reserve["Write reservation and commit"]
     Reserve --> Send["Send request once"]
     Send --> Settle["Write settlement and any overrun block"]
+    Settle -->|Write fails| Save["Save unrecorded cost and refuse further calls"]
 ```
 
 | Step | Rule |
@@ -101,8 +109,8 @@ flowchart TD
 
 | Area | Rule |
 |---|---|
-| Caller choices | The caller chooses the model and maximum output tokens. |
-| Input tokens | Use a conservative upper bound. |
+| Caller choices | The caller chooses the model, any fallback models, and maximum output tokens. |
+| Input tokens | Use an upper bound that can never be below the true count. |
 | Request | Send exactly the models and maximum output tokens used for the reservation. |
 | Oversized reservation | Reject it without reducing the request. |
 | Timeout | Require one for every request. |
@@ -115,17 +123,21 @@ Refuse when money or permissions are uncertain.
 
 | Situation | Result |
 |---|---|
-| Unreadable ledger or unknown price | Reject the call |
+| Unreadable ledger, unapproved model, or unknown price | Reject the call |
 | Request provably never sent, e.g. connection refused | Settle at zero |
 | Timeout, dropped connection, error response, or any other failure without a usable cost | Settle at the reservation |
-| Missing, negative, or nonnumeric cost, or zero for a paid model | Settle at the reservation |
+| Missing, negative, nonnumeric, boolean, or non-finite cost (e.g. `NaN`), or zero for a paid model | Settle at the reservation |
 | Actual cost above reservation | Record full cost and block further calls |
 | Settlement write fails | Refuse further calls and save the call ID and settlement amount as an [unrecorded cost](ledger.md#unrecorded-costs) |
+| Unrecorded cost cannot be saved | Exit with an error showing the call ID and amount so a human can correct the ledger |
 
 | Handling | Rule |
 |---|---|
-| Rejections | `budget` returns a reason for every rejection, and `agent` writes it to the run log. |
+| Rejections | `budget` returns a typed reason for every rejection, including an unreadable ledger. |
+| Settlement failure | `budget` returns the call ID and amount. |
+| Run log | `agent` writes every rejection and settlement failure to it. |
 | Exceptions | Catch them only to handle them or raise a more specific one. |
+| Hidden errors | Never turn an error into a default, empty, or zero value. |
 
 ## Tests
 
@@ -134,9 +146,9 @@ Use a controlled clock and a fake provider. Tests never call a real API.
 | Area | Required cases |
 |---|---|
 | Fake provider | Success, timeout, refused connection, missing cost, cost above reservation |
-| Limits | Exact limit, one micro-USD over, concurrent calls |
+| Limits | Exact limit, one micro-USD over, concurrent calls, step and time limits |
 | Calls | Crash after reservation, settlement on the next UTC day or month, cost above reservation |
-| Ledger | Missing ledger, failed settlement and repair |
+| Ledger | Missing ledger, failed settlement and repair, unrecorded cost that cannot be saved |
 | Controls | Block while stopped, both controls surviving restart |
 | Test/live mark | Test ledger with a real provider, live ledger with the fake model |
 | Opening spend | Resume and lift refused before it, older opening spend in a restored backup |

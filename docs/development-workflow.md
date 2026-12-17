@@ -12,7 +12,7 @@ flowchart LR
     Done -->|Yes| Close[Record phase results]
 ```
 
-| Step | What to record or verify |
+| Step | Rule |
 |---|---|
 | Plan | Before implementation, add a plan under `docs/plans/`. |
 | Plan contents | Include scope, acceptance criteria, a Mermaid architecture diagram, PR order and dependencies, and open decisions. |

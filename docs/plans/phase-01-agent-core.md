@@ -25,6 +25,8 @@ flowchart LR
     Human[Human] --> Start["__main__ · Start run"]
     Human --> Admin["admin · Ledger and controls"]
     Start --> Agent["agent · Run loop"]
+    Start --> Budget
+    Start --> Model
     Start --> State[("state · Progress, run log, lock")]
     Start --> Ledger[("ledger · Test ledger")]
     Agent --> State
@@ -46,7 +48,7 @@ sequenceDiagram
     B->>L: Check stop, block, and limits, then reserve if allowed
     alt Call rejected
         L-->>B: Refusal reason
-        B-->>A: Reject with reason
+        B-->>A: Reject with typed reason
         A->>A: Write reason to run log
     else Call allowed
         L-->>B: Reservation committed
@@ -57,7 +59,8 @@ sequenceDiagram
             B-->>A: Call outcome
         else Settlement write failed
             B->>B: Save unrecorded cost and refuse further calls
-            B-->>A: Settlement failure
+            B-->>A: Settlement failure with call ID and amount
+            A->>A: Write failure to run log and exit
         end
     end
 ```
@@ -76,7 +79,7 @@ flowchart LR
 | 1 | Append-only SQLite ledger, run lock, test-ledger initialization, opening spend, and stop/block controls |
 | 2 | Fake model, reservation, model call, settlement, rejection reasons, and saving unrecorded costs |
 | 3 | Startup recovery, unrecorded-cost repair, ledger restore, and remaining human ledger entries |
-| 4 | Manual entry point, agent loop, progress, and run records |
+| 4 | Manual entry point, step and time limits, agent loop, progress, and run records |
 
 ### PR acceptance
 
@@ -85,25 +88,38 @@ flowchart LR
 | 1 | Imports | Tests enforce the [module boundaries](../architecture.md#modules). |
 | 1 | Append-only | Updates, deletes, replacements, and duplicate settlements are rejected. |
 | 1 | Opening the ledger | A missing ledger and both test/live mark mismatches are rejected. |
-| 1 | Mark test | A fake provider configuration stands in for the real provider. |
+| 1 | Real-provider mismatch | The test uses a fake provider configuration and calls no real API. |
+| 1 | Other ledger rules | Invalid file names, backward time, invalid corrections, and missing reasons are rejected. |
+| 1 | Existing files | Create refuses when a ledger, companion file, or unrecorded-cost file exists. |
 | 1 | Controls | A block can be recorded while stopped. |
 | 1 | Interrupted creation | No run can start, and the command can be repeated. |
-| 1 | Resume and lift | Both are refused before opening spend. |
-| 1 | Opening spend | It is refused without the run lock, while not stopped, or if the UTC day changes. |
+| 1 | Resume and lift | Both are refused before opening spend or without the run lock. |
+| 1 | Stop | It works while another process holds the run lock. |
+| 1 | Opening-spend amounts | Negative differences, a daily amount above the monthly amount, and zero totals are stored as the [ledger rules](../ledger.md#create-or-restore) require. |
+| 1 | Opening-spend conditions | It is refused without the run lock, while not stopped, or if the UTC day changes. |
+| 2 | Approved models | Unapproved models are rejected, and the fake model has a nonzero price. |
+| 2 | Rejection reasons | Every cause returns its own typed reason. |
 | 2 | Limits | The exact limit passes and one micro-USD over is rejected. |
 | 2 | Concurrency | Concurrent reservations cannot exceed a limit. |
 | 2 | UTC rollover | A settlement uses its reservation's day and month. |
 | 2 | Provider errors | Each settles as the [error rules](../architecture.md#errors) require. |
-| 2 | Overrun | The full cost is recorded and further calls are blocked. |
+| 2 | Unusable costs | Missing, negative, nonnumeric, boolean, non-finite, and paid-model zero costs settle at the reservation. |
+| 2 | Overrun | The full cost and block details are recorded, and further calls are blocked. |
 | 2 | Failed settlement | The unrecorded cost is saved and further calls are refused. |
+| 2 | Failed save | An unrecorded cost that cannot be saved ends the process with its call ID and amount. |
 | 3 | Crash recovery | Open reservations settle at their reserved amounts. |
 | 3 | Repair | Unrecorded costs are settled after a failed settlement. |
+| 3 | Human entries | Other costs, income, refunds, credit purchases, and corrections are recorded in the right months. |
+| 3 | Test/live mark | Replacing or restoring cannot change it. |
 | 3 | Replacement | An existing unrecorded-cost file is archived with the old ledger. |
-| 3 | Interrupted restore | A repeated command shows every archived unrecorded-cost file from the current UTC month. |
+| 3 | Interrupted restore | A repeated command shows every archived unrecorded-cost file, grouped by reservation month. |
 | 3 | Restored backup | Opening spend from before the latest restore does not allow resume or lift. |
 | 4 | Full path | A fake-model run completes and logs rejection reasons. |
-| 4 | Startup | A second active run or unrecorded costs prevent a run. |
-| 4 | Run limits | The run saves state and exits at each limit. |
+| 4 | Startup | A second active run, stop, block, or unrecorded costs prevent both recovery and a run. |
+| 4 | Run limits | `budget` refuses steps and calls past the step or time limit, and the run saves state and exits. |
+| 4 | Rejections | Only a per-call limit rejection lets the run continue. |
+| 4 | Failed record | The run makes no further model calls and exits with an error. |
+| 4 | Interrupted call | Its outcome is logged as unknown, and asking again uses a new reservation. |
 | 4 | Restart | Stop and block persist, and the agent resumes from recorded state. |
 
 ### Completion
@@ -118,6 +134,6 @@ flowchart LR
 | Item | When |
 |---|---|
 | Confirm the fake-model completion criteria and PR order | Before PR 1 |
-| Set the call timeout in `budget/limits.py` | In PR 2 |
+| Set the call timeout in `budget/limits.py` and the approved model list | In PR 2 |
 | Set the step and run time limits in `budget/limits.py` | In PR 4 |
 | Check the applicable [process isolation and provider prerequisites](../architecture.md#process-isolation) | Before connecting a real key or enabling agent code execution or file writes |

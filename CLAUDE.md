@@ -9,7 +9,7 @@ read the [ledger rules](docs/ledger.md). See the [README](README.md) for the roa
 | Area | Rule |
 |---|---|
 | Published material | Treat every commit, PR, and issue as public, including `.claude/`. |
-| Private details | Keep keys, passwords, wallet addresses, server IPs, emails, real names, and local paths out of all of them. |
+| Private details | Keep keys, passwords, wallet addresses, server IPs, emails, real names, and local paths out of commits, PRs, issues, and `.claude/`. |
 | Local secrets | Check only whether a field exists in `.env` or key files, and never read or print values. |
 | Keys in conversation | Never ask the user to paste a key. |
 | New config fields | Update `.env.example` with the field name alone. |
