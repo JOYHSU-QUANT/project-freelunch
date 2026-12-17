@@ -1,0 +1,135 @@
+# Ledger
+
+[Experiment rules](experiment-rules.md) take precedence. See the [architecture](architecture.md)
+for modules, model calls, and errors.
+
+## Money
+
+| Area | Rule |
+|---|---|
+| Storage | Store and sum integer micro-USD (US$1 = 1,000,000). |
+| Floats | Never use `float`. |
+| Names | Include the unit, e.g. `cost_micro_usd`. |
+| Parsing | Parse prices and costs directly as `Decimal`, e.g. `json.loads(..., parse_float=Decimal)`. |
+| Precision | Calculate the whole amount, then round once, because token prices can be below one micro-USD. |
+| Round up | Costs, reservations, and refunds of income |
+| Round down | Income and refunds of costs |
+| Monthly splits | Preserve the total and allocate leftover micro-USD to the earliest months. |
+
+## Entries
+
+| Entry | Spending limits | Counts toward success |
+|---|---|---|
+| Opening spend | Yes, in its UTC day and month | As a cost |
+| Reservation | Until settled | No |
+| Settlement | Yes | As a cost |
+| Settlement correction | Only if it raises cost | Yes |
+| Other cost, income, refund, and their corrections | No | Yes |
+| Credit purchase | No | Only its fee, as an other cost |
+| Create, restore, stop, resume, block, lift | No | No |
+
+## Entry rules
+
+| Area | Rule |
+|---|---|
+| Open reservation | A reservation stays open until a settlement with the same call ID exists. |
+| Call period | Settlements and their corrections use the reservation's UTC day and month. |
+| Other periods | Other entries store the months they cover. |
+| Corrections | Append a signed difference in the same months as the original entry. |
+| Correctable entries | Only settlements, other costs, income, and refunds can be corrected. |
+| Wrong correction | Append another correction to the original entry. |
+| Stop | The latest stop or resume controls the stop. |
+| Block | The latest block or lift controls the block. |
+| Independent controls | Stop and block never change each other or any total. |
+| Reasons | Stop, resume, and lift require a reason. |
+
+## Storage rules
+
+| Area | Rule |
+|---|---|
+| SQLite | Use `STRICT` tables and `synchronous=FULL`. |
+| Append-only | Triggers reject updates, deletes, and replacement inserts, including `INSERT OR REPLACE`. |
+| Settle once | Triggers reject a second settlement for a call. |
+| Proof | Test each prohibition. |
+| Creation | Only `admin` creates a ledger, and opening never creates one. |
+| File name | Require a `.db` suffix, covered by git ignore and pre-commit. |
+| Unreadable | A missing file, table, trigger, first entry, or test/live mark makes the ledger unreadable. |
+| Time format | Use timezone-aware datetimes and one UTC ISO 8601 text format with microseconds. |
+| Write time | Read each entry's write time inside the transaction and reject a time earlier than the latest entry. |
+| Test/live mark | Set an immutable mark at creation. |
+| Matching model | Fake models require test ledgers, and real providers require live ledgers. |
+| Test ledgers | They follow the same rules and are excluded from experiment results. |
+
+## Create or restore
+
+Applies to new ledgers, replacements for lost or damaged ledgers, and restored backups.
+
+```mermaid
+flowchart TD
+    Lock["Take run lock"] --> Prepare["Prepare ledger under temporary name"]
+    Prepare --> Mark["Append create/restore entry, stop, and block atomically"]
+    Mark --> Close["Close it and confirm no SQLite companion files"]
+    Close --> Archive["Archive old files"]
+    Archive --> Install["Move prepared ledger to final name"]
+    Install --> Opening["Record opening spend"]
+    Opening --> Clear["Resume and lift separately"]
+    Clear --> History["Restore lost history"]
+```
+
+| Installation | Rule |
+|---|---|
+| Who | Only `admin` creates or restores, and nobody copies a backup into place by hand. |
+| Archive | Include the old ledger, its SQLite companion files, and its unrecorded-cost file. |
+| Names | Git must ignore the temporary and archive names. |
+| Existing files | Never overwrite or delete files. |
+| Interruption | Before the move, the missing final ledger prevents a run and the command can be repeated. |
+
+| Opening spend | Rule |
+|---|---|
+| Preconditions | Require the run lock and an active stop. |
+| Archived costs | Show every archived unrecorded-cost file from the current UTC month, including those from interrupted attempts. |
+| Date | Show the UTC date for confirmation and refuse the entry if the day changes afterward. |
+| Totals | After the stop, a human reads and enters the provider totals for the current UTC month and day. |
+| Missing costs | Add archived costs missing from the provider totals. |
+| Zero | Require explicit totals even when zero. |
+| Difference | Subtract what the ledger already counts for each period, including open reservations. |
+| Entry | Append one entry with a nonnegative monthly amount and a nonnegative daily portion no larger than it. |
+| Too low | Repeat with corrected totals. |
+| Too high | Create a new ledger or restore a backup without the incorrect entry. |
+
+| Reopening | Rule |
+|---|---|
+| Resume and lift | Require opening spend after the latest create/restore entry. |
+| Human check | Check why the old ledger was stopped or blocked, then clear each control separately with a reason. |
+| Lost entries | Re-enter lost other costs, income, and refunds for every affected month. |
+| Lost model costs | Enter those from earlier months as other costs. |
+| Success | Defer judging affected months until their history is restored. |
+
+## Unrecorded costs
+
+| File | Rule |
+|---|---|
+| Location | Keep it next to the ledger, with the ledger filename as a prefix so git ignores it. |
+| Format | Append one line per call, each with a checksum. |
+| Startup | A file present at startup prevents a run. |
+
+For a ledger still in use, a human runs `admin` under the run lock:
+
+```mermaid
+flowchart TD
+    Line{"Line intact?"} -->|No| Human["Stop and keep file"]
+    Line -->|Yes| Match{"Ledger state for call ID?"}
+    Match -->|Open reservation| Settle["Settle with any required block"]
+    Match -->|Equal settlement| Skip["Skip"]
+    Match -->|Neither| Human
+    Human --> Input["Human gives call ID and correct amount"]
+    Input --> Fix["Settle open call or correct settled one"]
+```
+
+| Repair | Rule |
+|---|---|
+| Transaction | Settle each call atomically with any required block. |
+| Human-supplied cost | Block if it exceeds the reservation. |
+| Interruption | Skipping equal settlements makes the command safe to repeat. |
+| Completion | Remove the file only after every line is repaired. |
+| Replaced or restored ledger | Use [create or restore](#create-or-restore) instead, which archives the file and counts its costs in opening spend. |
