@@ -24,7 +24,7 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Call types | `budget` owns the request and response types used by `agent`. |
 | Agent reads | `agent` reads the remaining allowance, stop, and block through `budget`. |
 | Agent restrictions | `agent` cannot write the ledger, change limits, lift controls, supply a time, or record income. |
-| Admin commands | `admin` creates or restores the ledger, stops, resumes, lifts blocks, and settles unrecorded costs with any required block. |
+| Admin commands | `admin` creates, replaces, or restores the ledger, stops, resumes, lifts blocks, and settles unrecorded costs with any required block. |
 | Other entries | `admin` records every entry that `budget` does not write. |
 | Clock | `__main__` and `admin` each choose the clock for the modules they use. |
 | API key access | Only `__main__` reads the key. |
@@ -93,8 +93,9 @@ flowchart TD
     Check{"Stop, block, and limits clear?"} -->|No| Reject["Reject with reason"]
     Check -->|Yes| Reserve["Write reservation and commit"]
     Reserve --> Send["Send request once"]
-    Send --> Settle["Write settlement and any overrun block"]
+    Send -->|Result or failure| Settle["Write settlement and any overrun block"]
     Settle -->|Write fails| Save["Save unrecorded cost and refuse further calls"]
+    Save -->|Save fails| Exit["Exit with error"]
 ```
 
 | Step | Rule |

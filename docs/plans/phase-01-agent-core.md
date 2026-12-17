@@ -90,7 +90,7 @@ flowchart LR
 | 1 | Opening the ledger | A missing ledger and both test/live mark mismatches are rejected. |
 | 1 | Real-provider mismatch | The test uses a fake provider configuration and calls no real API. |
 | 1 | Other ledger rules | Invalid file names, backward time, invalid corrections, and missing reasons are rejected. |
-| 1 | Existing files | Create refuses when a ledger, companion file, or unrecorded-cost file exists. |
+| 1 | Existing files | Create refuses when a ledger, companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
 | 1 | Controls | A block can be recorded while stopped. |
 | 1 | Interrupted creation | No run can start, and the command can be repeated. |
 | 1 | Resume and lift | Both are refused before opening spend or without the run lock. |
@@ -98,7 +98,7 @@ flowchart LR
 | 1 | Opening-spend amounts | Negative differences, a daily amount above the monthly amount, and zero totals are stored as the [ledger rules](../ledger.md#create-or-restore) require. |
 | 1 | Opening-spend conditions | It is refused without the run lock, while not stopped, or if the UTC day changes. |
 | 2 | Approved models | Unapproved models are rejected, and the fake model has a nonzero price. |
-| 2 | Rejection reasons | Every cause returns its own typed reason. |
+| 2 | Rejection reasons | Every cause available in this PR returns its own typed reason. |
 | 2 | Limits | The exact limit passes and one micro-USD over is rejected. |
 | 2 | Concurrency | Concurrent reservations cannot exceed a limit. |
 | 2 | UTC rollover | A settlement uses its reservation's day and month. |
@@ -112,11 +112,13 @@ flowchart LR
 | 3 | Human entries | Other costs, income, refunds, credit purchases, and corrections are recorded in the right months. |
 | 3 | Test/live mark | Replacing or restoring cannot change it. |
 | 3 | Replacement | An existing unrecorded-cost file is archived with the old ledger. |
+| 3 | Interrupted replacement | Create refuses while archived files exist, and repeating the command keeps the mark. |
 | 3 | Interrupted restore | A repeated command shows every archived unrecorded-cost file, grouped by reservation month. |
 | 3 | Restored backup | Opening spend from before the latest restore does not allow resume or lift. |
 | 4 | Full path | A fake-model run completes and logs rejection reasons. |
 | 4 | Startup | A second active run, stop, block, or unrecorded costs prevent both recovery and a run. |
-| 4 | Run limits | `budget` refuses steps and calls past the step or time limit, and the run saves state and exits. |
+| 4 | Failed startup | An unreadable ledger, a mark mismatch, or a failed recovery write prevents the run. |
+| 4 | Run limits | `budget` refuses steps and calls past the step or time limit with a typed reason, and the run saves state and exits. |
 | 4 | Rejections | Only a per-call limit rejection lets the run continue. |
 | 4 | Failed record | The run makes no further model calls and exits with an error. |
 | 4 | Interrupted call | Its outcome is logged as unknown, and asking again uses a new reservation. |

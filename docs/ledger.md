@@ -84,14 +84,14 @@ flowchart TD
 | Who | Only `admin` creates, replaces, or restores a ledger. |
 | Run lock | Hold it until the ledger has its final name. |
 | Manual copies | Never copy a backup into place by hand. |
-| Create | Refuse if a ledger, SQLite companion file, or unrecorded-cost file already exists. |
-| Replace or restore | Use a separate explicit command whenever old files remain. |
-| Test/live mark | Replacing or restoring never changes it. |
+| Create | Refuse if a ledger, SQLite companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
+| Replace or restore | Use a separate explicit command whenever old or archived files exist. |
+| Test/live mark | Replacing or restoring keeps the old or archived ledger's mark. |
 | Unreadable old mark | A human must state the mark explicitly. |
 | Archive | Include the old ledger, its SQLite companion files, and its unrecorded-cost file. |
 | Names | Git must ignore the temporary and archive names. |
 | Existing files | Never overwrite or delete files. |
-| Interruption | Before the move, the missing final ledger prevents a run and the command can be repeated. |
+| Interruption | Before the move, the missing final ledger prevents a run and the same command can be repeated. |
 
 | Opening spend | Rule |
 |---|---|
@@ -100,7 +100,8 @@ flowchart TD
 | Damaged lines | Show them separately so a human can supply the call period and amount. |
 | Date | Show the UTC date for confirmation and refuse the entry if the day changes afterward. |
 | Totals | After the stop, a human reads and enters the provider totals for the current UTC month and day. |
-| Missing costs | Add archived costs from the current month and day that are missing from the provider totals. |
+| Missing monthly costs | Add archived costs reserved this UTC month that are missing from the provider's monthly total. |
+| Missing daily costs | Add archived costs reserved today that are missing from the provider's daily total. |
 | Zero | Require explicit totals even when zero. |
 | Difference | Subtract what the ledger already counts for each period, including open reservations. |
 | Negative difference | Raise it to zero. |
