@@ -87,15 +87,18 @@ flowchart TD
 | Create | Refuse if a ledger, SQLite companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
 | Replace or restore | Use a separate explicit command whenever old or archived files exist. |
 | Test/live mark | Replacing or restoring keeps the old or archived ledger's mark. |
+| Live after test | Create the live ledger under a new name, because a ledger name keeps its mark. |
 | Unreadable old mark | A human must state the mark explicitly. |
 | Archive | Include the old ledger, its SQLite companion files, and its unrecorded-cost file. |
 | Names | Git must ignore the temporary and archive names. |
+| Unique names | Every attempt uses new temporary and archive names. |
+| Leftover temporary file | Leave it in place and never reuse it. |
 | Existing files | Never overwrite or delete files. |
 | Interruption | Before the move, the missing final ledger prevents a run and the same command can be repeated. |
 
 | Opening spend | Rule |
 |---|---|
-| Preconditions | Require the run lock and an active stop. |
+| Preconditions | Take the run lock again and require an active stop. |
 | Archived costs | Show every archived unrecorded-cost file, grouped by reservation month. |
 | Damaged lines | Show them separately so a human can supply the call period and amount. |
 | Date | Show the UTC date for confirmation and refuse the entry if the day changes afterward. |
@@ -135,7 +138,7 @@ For a ledger still in use, a human runs `admin` under the run lock:
 flowchart TD
     Next{"Another line?"} -->|Yes| Line{"Line intact?"}
     Next -->|No| Remove["Remove file"]
-    Line -->|No| Human["Stop and keep file"]
+    Line -->|No| Human["Keep file and wait for human input"]
     Line -->|Yes| Match{"Ledger state for call ID?"}
     Match -->|Open reservation| Settle["Settle with any required block"]
     Match -->|Equal settlement| Skip["Skip"]

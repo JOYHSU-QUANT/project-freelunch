@@ -85,14 +85,14 @@ flowchart LR
 
 | PR | Check | Passes when |
 |---|---|---|
-| 1 | Imports | Tests enforce the [module boundaries](../architecture.md#modules). |
+| 1–4 | Imports | Tests enforce the [module boundaries](../architecture.md#modules) for every module added so far. |
 | 1 | Append-only | Updates, deletes, replacements, and duplicate settlements are rejected. |
 | 1 | Opening the ledger | A missing ledger and both test/live mark mismatches are rejected. |
-| 1 | Real-provider mismatch | The test uses a fake provider configuration and calls no real API. |
+| 1 | Real-provider mismatch | The test uses a stand-in configuration marked as a real provider and calls no real API. |
 | 1 | Other ledger rules | Invalid file names, backward time, invalid corrections, and missing reasons are rejected. |
 | 1 | Existing files | Create refuses when a ledger, companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
 | 1 | Controls | A block can be recorded while stopped. |
-| 1 | Interrupted creation | No run can start, and the command can be repeated. |
+| 1 | Interrupted creation | No run can start, and repeating the command succeeds despite leftover temporary files. |
 | 1 | Resume and lift | Both are refused before opening spend or without the run lock. |
 | 1 | Stop | It works while another process holds the run lock. |
 | 1 | Opening-spend amounts | Negative differences, a daily amount above the monthly amount, and zero totals are stored as the [ledger rules](../ledger.md#create-or-restore) require. |
@@ -112,6 +112,7 @@ flowchart LR
 | 3 | Human entries | Other costs, income, refunds, credit purchases, and corrections are recorded in the right months. |
 | 3 | Test/live mark | Replacing or restoring cannot change it. |
 | 3 | Replacement | An existing unrecorded-cost file is archived with the old ledger. |
+| 3 | Repeated replacement | Each replacement succeeds without overwriting earlier archives. |
 | 3 | Interrupted replacement | Create refuses while archived files exist, and repeating the command keeps the mark. |
 | 3 | Interrupted restore | A repeated command shows every archived unrecorded-cost file, grouped by reservation month. |
 | 3 | Restored backup | Opening spend from before the latest restore does not allow resume or lift. |

@@ -113,6 +113,7 @@ flowchart LR
 | Start | A human starts every run until Phase 4 delivers scheduling. |
 | Schedule | Initially schedule one run a day, and never more than two. |
 | Concurrency | Allow only one active run. |
+| Lifetime | Each run exits when its work is done and never runs continuously. |
 | Step | One step is one pass of the loop, with at most one model call. |
 | Run limits | Save state and exit at a daily, monthly, step, or time limit. |
 | Per-call rejection | The run may continue after a call exceeds the per-call limit, and the attempt uses up the step. |

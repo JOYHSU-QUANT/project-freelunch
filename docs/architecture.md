@@ -40,7 +40,7 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 
 ### Protected paths
 
-The project owner decides whether to merge a PR that changes any of these.
+A PR that changes any of these needs the project owner's decision before it is merged.
 
 | Area | Protected paths or content |
 |---|---|
@@ -129,8 +129,8 @@ Refuse when money or permissions are uncertain.
 | Timeout, dropped connection, error response, or any other failure without a usable cost | Settle at the reservation |
 | Missing, negative, nonnumeric, boolean, or non-finite cost (e.g. `NaN`), or zero for a paid model | Settle at the reservation |
 | Actual cost above reservation | Record full cost and block further calls |
-| Settlement write fails | Refuse further calls and save the call ID and settlement amount as an [unrecorded cost](ledger.md#unrecorded-costs) |
-| Unrecorded cost cannot be saved | Exit with an error showing the call ID and amount so a human can correct the ledger |
+| Settlement write fails | Refuse further calls and save the settlement as an [unrecorded cost](ledger.md#unrecorded-costs) |
+| Unrecorded cost cannot be saved | Exit with an error showing the call ID and amount, which a human must settle through `admin` before the next run |
 
 | Handling | Rule |
 |---|---|
@@ -142,11 +142,12 @@ Refuse when money or permissions are uncertain.
 
 ## Tests
 
-Use a controlled clock and a fake provider. Tests never call a real API.
+Use a controlled clock and the fake model, and never call a real API. `budget`, `ledger`, and
+`admin` need tests for at least these cases.
 
 | Area | Required cases |
 |---|---|
-| Fake provider | Success, timeout, refused connection, missing cost, cost above reservation |
+| Fake model | Success, timeout, refused connection, missing cost, cost above reservation |
 | Limits | Exact limit, one micro-USD over, concurrent calls, step and time limits |
 | Calls | Crash after reservation, settlement on the next UTC day or month, cost above reservation |
 | Ledger | Missing ledger, failed settlement and repair, unrecorded cost that cannot be saved |
