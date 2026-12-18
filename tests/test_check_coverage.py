@@ -3,6 +3,7 @@
 import io
 from pathlib import Path
 
+import pytest
 from coverage import CoverageData
 
 from tools.check_coverage import check
@@ -47,10 +48,22 @@ def test_partial_coverage_fails(tmp_path: Path) -> None:
 
 def test_a_module_without_data_fails(tmp_path: Path) -> None:
     package = _package(tmp_path, LEDGER)
-    assert _check(package, tmp_path / ".coverage") == ["ledger: no coverage data"]
+    assert _check(package, tmp_path / ".coverage") == ["__init__.py in ledger: no coverage data"]
 
 
-def test_an_exclusion_pragma_fails_even_with_full_coverage(tmp_path: Path) -> None:
-    package = _package(tmp_path, "x = 1  # pragma: no cover\n")
+@pytest.mark.parametrize(
+    "pragma",
+    ["# pragma: no cover", "#pragma:no cover", "# PRAGMA: NOCOVER", "# pragma: no branch"],
+)
+def test_a_coverage_pragma_fails_even_with_full_coverage(tmp_path: Path, pragma: str) -> None:
+    package = _package(tmp_path, f"x = 1  {pragma}\n")
     failures = _check(package, _record(tmp_path, package, [1]))
-    assert failures == ["__init__.py in ledger: `pragma: no cover` is not allowed in money modules"]
+    assert "__init__.py in ledger: coverage pragmas are not allowed in money modules" in failures
+
+
+def test_a_file_without_data_fails_even_if_the_rest_is_covered(tmp_path: Path) -> None:
+    package = _package(tmp_path, LEDGER)
+    (package / "ledger" / "sub").mkdir()
+    (package / "ledger" / "sub" / "rules.py").write_text("z = 3\n", encoding="utf-8")
+    failures = _check(package, _record(tmp_path, package, [1, 2, 3]))
+    assert failures == ["rules.py in ledger: no coverage data"]

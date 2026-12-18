@@ -88,7 +88,7 @@ def pytest_configure(config: pytest.Config) -> None:
     # Coverage resolves a relative data file against each process's working directory,
     # so spawned workers in a test's temporary directory would write data that is never
     # combined. Pin it to the repo root before any test changes directory.
-    os.environ.setdefault("COVERAGE_FILE", str(config.rootpath / ".coverage"))
+    os.environ["COVERAGE_FILE"] = str(config.rootpath / ".coverage")
     # Installed here, not in a fixture, so collection and fixtures of every scope are guarded.
     _install_network_guard(_session_patch)
 

@@ -77,7 +77,9 @@ defines how to write and run tests.
 | Empty code | The threshold passes trivially until `src/` has statements. |
 | Money modules | `tools/check_coverage.py` enforces 100% for each money module that exists. |
 | Unreachable code | `pyproject.toml` lists the code patterns excluded everywhere, such as `if TYPE_CHECKING:`. |
-| Money module pragmas | `# pragma: no cover` is not allowed in `ledger`, `budget`, or `admin`. |
+| Money module pragmas | No `pragma: no cover` or `pragma: no branch` in any spelling is allowed in `ledger`, `budget`, or `admin`. |
+| Money module files | Every file in a money module must have coverage data, even if no test imports it. |
+| Fresh data | Run the coverage check right after `pytest --cov`, never on older data. |
 | Other pragmas | Each needs a reason on the same line. |
 | Child processes | Coverage includes subprocesses and `multiprocessing` workers. |
 | Crash paths | A child ended with `os._exit` saves no coverage, so cover the same code in-process too. |
