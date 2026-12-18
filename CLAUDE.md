@@ -30,6 +30,7 @@ Follow the [development workflow](docs/development-workflow.md) for phase planni
 
 | Step | Rule |
 |---|---|
+| Related issues | Before implementing, search related issues as in the [workflow](docs/development-workflow.md#issues). |
 | Branch | Branch from the latest `main` and never commit directly to it. |
 | Commit and review | Use `/commit-ready`, then `/open-pr`, then `/review-loop`. |
 | Checks | Never bypass them with `--no-verify` or `--admin`. |

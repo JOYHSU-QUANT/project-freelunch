@@ -88,7 +88,7 @@ report it as a finding.
       - Before opening an issue, check for duplicates with `gh issue list --search`. Write the
         title in English and the body in Traditional Chinese, covering the source, the current
         state, why it is worth handling and the acceptance criteria. Assign it to the milestone
-        of the phase that will handle it.
+        of the phase that will handle it; if that milestone does not exist, ask the user.
 
 (7) **Judge merge readiness**. Every item needs command output as evidence, checked again now
     and not carried over from earlier results:
