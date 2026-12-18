@@ -42,8 +42,8 @@ flowchart TB
 | 4 | AgentOps · Scheduling, deployment, evaluation, and dashboard |
 | 5 | Live Experiment · Opportunity exploration and value creation |
 
-See the [architecture](docs/architecture.md), [ledger rules](docs/ledger.md), and
-[development workflow](docs/development-workflow.md).
+See the [architecture](docs/architecture.md), [ledger rules](docs/ledger.md),
+[testing rules](docs/testing.md), and [development workflow](docs/development-workflow.md).
 
 ## Learning Resources
 

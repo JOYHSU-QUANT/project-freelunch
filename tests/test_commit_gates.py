@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -16,14 +17,14 @@ HOOK = ROOT / ".claude" / "hooks" / "require_commit_ready.py"
 NOREPLY = "1+tester@users.noreply.github.com"
 
 
-def _run(args, cwd, **kwargs):
+def _run(args: list[str], cwd: Path, **kwargs: Any) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=False, **kwargs
     )
 
 
 @pytest.fixture
-def repo(tmp_path, monkeypatch):
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # An identity in the environment would override the one a test configures.
     for role in ("AUTHOR", "COMMITTER"):
         monkeypatch.delenv(f"GIT_{role}_EMAIL", raising=False)
@@ -32,7 +33,7 @@ def repo(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _hook(command, repo):
+def _hook(command: str, repo: Path) -> int:
     payload = json.dumps({"tool_input": {"command": command}, "cwd": str(repo)})
     return _run([sys.executable, str(HOOK)], repo, input=payload).returncode
 
@@ -49,7 +50,7 @@ def _hook(command, repo):
         "cd x && git commit -am x",
     ],
 )
-def test_commit_without_token_is_blocked(repo, command):
+def test_commit_without_token_is_blocked(repo: Path, command: str) -> None:
     assert _hook(command, repo) == 2
 
 
@@ -57,11 +58,11 @@ def test_commit_without_token_is_blocked(repo, command):
     "command",
     ["git commit --dry-run", "git commit --help", "git commit-tree abc", "git status"],
 )
-def test_other_commands_pass(repo, command):
+def test_other_commands_pass(repo: Path, command: str) -> None:
     assert _hook(command, repo) == 0
 
 
-def test_token_allows_a_commit_until_it_expires(repo):
+def test_token_allows_a_commit_until_it_expires(repo: Path) -> None:
     token = repo / ".git" / "commit-ready.token"
     token.touch()
     assert _hook("git commit -m x", repo) == 0
@@ -83,12 +84,14 @@ def test_token_allows_a_commit_until_it_expires(repo):
         ("git commit -m x && head -n 1 a.txt", 0),
     ],
 )
-def test_skipping_the_scan_is_blocked_even_with_a_token(repo, command, expected):
+def test_skipping_the_scan_is_blocked_even_with_a_token(
+    repo: Path, command: str, expected: int
+) -> None:
     (repo / ".git" / "commit-ready.token").touch()
     assert _hook(command, repo) == expected
 
 
-def _commit(repo, name, text, email=NOREPLY):
+def _commit(repo: Path, name: str, text: str, email: str = NOREPLY) -> tuple[int, str]:
     shutil.copy(ROOT / ".gitleaks.toml", repo)
     _run(["git", "config", "core.hooksPath", (ROOT / ".githooks").as_posix()], repo)
     _run(["git", "config", "user.email", email], repo)
@@ -105,7 +108,7 @@ needs_gitleaks = pytest.mark.skipif(
 )
 
 
-def test_pre_commit_blocks_a_public_email(repo):
+def test_pre_commit_blocks_a_public_email(repo: Path) -> None:
     code, output = _commit(repo, "a.txt", "hi", email="tester@example.com")
     assert code != 0
     assert "noreply" in output
@@ -130,7 +133,7 @@ def test_pre_commit_blocks_a_public_email(repo):
         "ledger.sqlite3.bak",
     ],
 )
-def test_pre_commit_blocks_files_by_name(repo, name):
+def test_pre_commit_blocks_files_by_name(repo: Path, name: str) -> None:
     (repo / name).parent.mkdir(exist_ok=True)
     code, output = _commit(repo, name, "x")
     assert code != 0
@@ -139,13 +142,13 @@ def test_pre_commit_blocks_files_by_name(repo, name):
 
 @needs_gitleaks
 @pytest.mark.parametrize("name", ["a.txt", ".env.example", "database.md"])
-def test_pre_commit_lets_clean_files_through(repo, name):
+def test_pre_commit_lets_clean_files_through(repo: Path, name: str) -> None:
     code, output = _commit(repo, name, "hi")
     assert code == 0, output
 
 
 @needs_gitleaks
-def test_pre_commit_blocks_a_key_without_printing_it(repo):
+def test_pre_commit_blocks_a_key_without_printing_it(repo: Path) -> None:
     key = "sk-or-v1-" + secrets.token_hex(32)
     code, output = _commit(repo, "a.txt", f"KEY={key}")
     assert code != 0

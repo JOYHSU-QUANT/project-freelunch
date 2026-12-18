@@ -53,7 +53,7 @@ A PR that changes any of these needs the project owner's decision before it is m
 | Check files | `pyproject.toml`, `uv.lock`, `tests/test_commit_gates.py`, every `conftest.py`, and separate ruff, mypy, or pytest configuration |
 | Git and secret scan | `.gitattributes`, `.gitignore`, `.gitleaks.toml`, `.gitleaksignore` |
 | Workflow | Any file that sets workflow rules, including all of `.claude/`, `CLAUDE.md`, and `docs/development-workflow.md` |
-| Rules | `docs/experiment-rules.md`, `docs/architecture.md`, and `docs/ledger.md` |
+| Rules | `docs/experiment-rules.md`, `docs/architecture.md`, `docs/ledger.md`, and `docs/testing.md` |
 | Phase plans | Everything under `docs/plans/` |
 
 ### Process isolation
@@ -142,8 +142,8 @@ Refuse when money or permissions are uncertain.
 
 ## Tests
 
-Use a controlled clock and the fake model, and never call a real API. `budget`, `ledger`, and
-`admin` need tests for at least these cases.
+`budget`, `ledger`, and `admin` need tests for at least these cases. Write them as the
+[testing rules](testing.md) require.
 
 | Area | Required cases |
 |---|---|
@@ -162,7 +162,7 @@ Use a controlled clock and the fake model, and never call a real API. `budget`, 
 |---|---|
 | Environment | Use Python 3.12 with uv and commit `uv.lock`. |
 | Dependencies | Prefer the standard library and justify new runtime dependencies in the PR. |
-| Merge | Ruff, strict mypy on `src/`, and pytest must pass in CI. |
+| Merge | Ruff, strict mypy on `src/` and `tests/`, pytest, and the [coverage thresholds](testing.md#coverage) must pass in CI. |
 | Pre-commit hook tests | They skip locally without gitleaks and fail in CI without it. |
 
 ```bash
@@ -170,5 +170,5 @@ uv sync --locked
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy
-uv run pytest -q -rs
+uv run pytest -q -rs --cov
 ```

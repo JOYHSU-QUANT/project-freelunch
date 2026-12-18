@@ -67,7 +67,8 @@ tell the user.
 
 ### 6. Tests
 
-`uv run pytest -q`. If anything fails, paste the output and **stop**. If the project has no
+`uv run pytest -q -rs --cov`, as in CI. If anything fails, including the coverage threshold,
+paste the output and **stop**. List every skipped test in the report. If the project has no
 tests yet, say "no tests to run"; do not report it as a pass.
 
 ### 7. PR description (in Traditional Chinese)
@@ -130,7 +131,8 @@ diff with gitleaks. If it blocks the commit:
 2. Add tests for coverage gaps directly.
 3. Skip the code review; review-loop handles it.
 4. Simplify + lint.
-5. Run only the tests for the changed area. If any fail, paste the output and stop.
+5. Run only the tests for the changed area with `uv run pytest -q -rs <paths>`. If any fail,
+   paste the output and stop.
 6. Skip the docs audit and the PR description.
 7. Run the security check and commit as in steps 8 and 9. Neither may be skipped.
 
