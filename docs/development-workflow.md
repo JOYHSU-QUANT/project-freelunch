@@ -19,10 +19,12 @@ flowchart LR
 | Confirm | Confirm the scope and acceptance criteria with the project owner. |
 | Implement | Link the phase plan and record trade-offs in the PR. |
 | Change the plan | If scope, module boundaries, or phase acceptance changes, update the plan and confirm it before continuing dependent work. |
+| Resolve a pending item | The PR that sets a rule for an item in [To be decided later](experiment-rules.md#5-to-be-decided-later) removes that item. |
 | Verify | Use the PR's acceptance criteria and the [architecture checks](architecture.md#dependencies-and-checks). |
 | Report | Record the checks run, their results, and any that were skipped or failed. |
 | Review and merge | Follow the [repo workflow](../CLAUDE.md#workflow) and the [protected paths rules](architecture.md#protected-paths). |
 | Close the phase | Check the acceptance criteria against the merged code and mark the plan complete when they pass. |
+| Open items | Before closing, move each unfinished decision or prerequisite in the plan to [To be decided later](experiment-rules.md#5-to-be-decided-later) or the next plan. |
 | Phase results | Record the merged PR links and any deferred work with its acceptance criteria. |
 
 ## Documentation style
