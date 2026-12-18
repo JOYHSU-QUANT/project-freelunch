@@ -51,11 +51,7 @@ def test_udp_send_to_a_remote_address_is_blocked() -> None:
             sock.sendto(b"x", (UNROUTABLE, 53))
 
 
-# Windows has no sendmsg. In CI a missing sendmsg must fail this test, not skip it.
-@pytest.mark.skipif(
-    not hasattr(socket.socket, SENDMSG) and not os.environ.get("CI"),
-    reason="this platform has no socket.sendmsg",
-)
+@pytest.mark.skipif(not hasattr(socket.socket, SENDMSG), reason="Windows has no socket.sendmsg")
 def test_udp_sendmsg_to_a_remote_address_is_blocked() -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         with pytest.raises(NetworkBlockedError):
@@ -72,19 +68,49 @@ def test_udp_send_to_loopback_is_allowed() -> None:
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
 def test_loopback_connections_are_allowed(host: str) -> None:
+    accepted: list[bool] = []
     with socket.create_server(("127.0.0.1", 0)) as server:
-        port = server.getsockname()[1]
-        accepted = threading.Thread(target=lambda: server.accept()[0].close())
-        accepted.start()
-        socket.create_connection((host, port), timeout=5).close()
-        accepted.join(timeout=5)
+        server.settimeout(5)
+
+        def accept() -> None:
+            server.accept()[0].close()
+            accepted.append(True)
+
+        thread = threading.Thread(target=accept, daemon=True)
+        thread.start()
+        socket.create_connection((host, server.getsockname()[1]), timeout=5).close()
+        thread.join(timeout=5)
+    assert accepted == [True]
 
 
 def test_socketpair_is_allowed() -> None:
+    # Windows builds socketpair from a loopback connection, which the guard must allow.
     left, right = socket.socketpair()
-    left.close()
-    right.close()
+    with left, right:
+        left.sendall(b"x")
+        assert right.recv(1) == b"x"
+
+
+@pytest.fixture(scope="module")
+def lookup_error_in_module_fixture() -> type[BaseException] | None:
+    try:
+        socket.getaddrinfo("example.com", 443)
+    except NetworkBlockedError as error:
+        return type(error)
+    return None
+
+
+def test_guard_covers_fixtures_wider_than_one_test(
+    lookup_error_in_module_fixture: type[BaseException] | None,
+) -> None:
+    assert lookup_error_in_module_fixture is NetworkBlockedError
 
 
 def test_each_test_runs_in_its_own_directory(tmp_path: Path) -> None:
     assert Path.cwd() == tmp_path
+
+
+def test_coverage_data_file_is_pinned_to_the_repo_root(pytestconfig: pytest.Config) -> None:
+    data_file = Path(os.environ["COVERAGE_FILE"])
+    assert data_file.is_absolute()
+    assert data_file.parent == pytestconfig.rootpath

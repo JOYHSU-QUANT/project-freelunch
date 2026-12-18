@@ -13,6 +13,7 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | `ledger` | Money entries, control events, totals, and the unrecorded-cost file format | — |
 | `state` | Progress, run log, and run lock | — |
 | `llm` | Fake model first, then OpenRouter | — |
+| `clock` | Clock interface, UTC clock, and monotonic clock | — |
 | `budget` | Approved models and prices, limit checks, reservations, model calls, and settlements | `ledger`, `llm` |
 | `agent` | Reads state, decides, acts, and records | `budget`, `state` |
 | `admin` | Human commands for the ledger and controls | `ledger`, `state` |
@@ -26,6 +27,7 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Agent restrictions | `agent` cannot write the ledger, change limits, lift controls, supply a time, or record income. |
 | Admin commands | `admin` creates, replaces, or restores the ledger, stops, resumes, lifts blocks, and settles unrecorded costs with any required block. |
 | Other entries | `admin` records every entry that `budget` does not write. |
+| Clock module | Every module may import `clock`, which imports nothing. |
 | Clock | `__main__` and `admin` each choose the clock for the modules they use. |
 | API key access | Only `__main__` reads the key. |
 | API key use | `__main__` passes the key only to the `llm` client. |
@@ -49,8 +51,8 @@ A PR that changes any of these needs the project owner's decision before it is m
 | Money controls | Approved models, model prices, and any code that writes the ledger or enforces a limit, wherever it lives |
 | Schedule | The run schedule, wherever it lives |
 | Checks | Any file that configures or runs a check, including those below |
-| Check folders | `.github/`, `.githooks/` |
-| Check files | `pyproject.toml`, `uv.lock`, `tests/test_commit_gates.py`, every `conftest.py`, and separate ruff, mypy, or pytest configuration |
+| Check folders | `.github/`, `.githooks/`, `tools/` |
+| Check files | `pyproject.toml`, `uv.lock`, `tests/test_commit_gates.py`, `tests/test_guards.py`, `tests/test_check_coverage.py`, every `conftest.py`, and separate ruff, mypy, or pytest configuration |
 | Git and secret scan | `.gitattributes`, `.gitignore`, `.gitleaks.toml`, `.gitleaksignore` |
 | Workflow | Any file that sets workflow rules, including all of `.claude/`, `CLAUDE.md`, and `docs/development-workflow.md` |
 | Rules | `docs/experiment-rules.md`, `docs/architecture.md`, `docs/ledger.md`, and `docs/testing.md` |
@@ -162,7 +164,7 @@ Refuse when money or permissions are uncertain.
 |---|---|
 | Environment | Use Python 3.12 with uv and commit `uv.lock`. |
 | Dependencies | Prefer the standard library and justify new runtime dependencies in the PR. |
-| Merge | Ruff, strict mypy on `src/` and `tests/`, pytest, and the [coverage thresholds](testing.md#coverage) must pass in CI. |
+| Merge | Ruff, strict mypy, pytest, and the [coverage thresholds](testing.md#coverage) must pass in CI on Linux and Windows. |
 | Pre-commit hook tests | They skip locally without gitleaks and fail in CI without it. |
 
 ```bash
@@ -171,4 +173,5 @@ uv run ruff check .
 uv run ruff format --check .
 uv run mypy
 uv run pytest -q -rs --cov
+uv run python tools/check_coverage.py
 ```

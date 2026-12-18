@@ -85,7 +85,9 @@ flowchart LR
 
 | PR | Check | Passes when |
 |---|---|---|
-| 1–3 | Coverage | Each PR adds a CI check for 100% branch coverage of the `ledger`, `budget`, or `admin` code it adds. |
+| 1 | Clock | `clock` exists, and the import test allows every module to import it. |
+| 1 | Child coverage | A test proves that code run only in a spawned worker is covered. |
+| 1–3 | Coverage | `tools/check_coverage.py` passes for every [money module](../testing.md#coverage) the PR adds. |
 | 1–4 | Imports | Tests enforce the [module boundaries](../architecture.md#modules) for every module added so far. |
 | 1 | Append-only | Updates, deletes, replacements, and duplicate settlements are rejected. |
 | 1 | Opening the ledger | A missing ledger and both test/live mark mismatches are rejected. |

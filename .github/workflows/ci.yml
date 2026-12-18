@@ -14,8 +14,12 @@ concurrency:
 
 jobs:
   checks:
-    name: lint, types, tests
-    runs-on: ubuntu-latest
+    name: lint, types, tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -38,3 +42,5 @@ jobs:
         uses: ./.github/actions/install-gitleaks
       - name: Tests
         run: uv run --no-sync pytest -q -rs --cov
+      - name: Money module coverage
+        run: uv run --no-sync python tools/check_coverage.py

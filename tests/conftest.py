@@ -1,6 +1,7 @@
-"""Guards applied to every test: no network beyond loopback, and a private working directory."""
+"""Guards for the whole test session, and a private working directory for each test."""
 
 import ipaddress
+import os
 import socket
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ class NetworkBlockedError(RuntimeError):
 
 
 def _is_loopback(host: object) -> bool:
-    if host is None:
+    if host is None:  # getaddrinfo(None, port) resolves to loopback.
         return True
     if isinstance(host, bytes):
         host = host.decode()
@@ -37,11 +38,18 @@ def _check(family: int, address: Any) -> None:
         raise NetworkBlockedError(f"tests may not connect to {host!r}")
 
 
-@pytest.fixture(autouse=True)
-def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+def _guard_lookup(real: Any) -> Any:
+    def guarded(host: Any, *args: Any, **kwargs: Any) -> Any:
+        if not _is_loopback(host):
+            raise NetworkBlockedError(f"tests may not look up {host!r}")
+        return real(host, *args, **kwargs)
+
+    return guarded
+
+
+def _install_network_guard(monkeypatch: pytest.MonkeyPatch) -> None:
     real_connect = socket.socket.connect
     real_connect_ex = socket.socket.connect_ex
-    real_getaddrinfo = socket.getaddrinfo
     real_sendto = socket.socket.sendto
 
     def connect(self: socket.socket, address: Any) -> None:
@@ -52,22 +60,9 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
         _check(self.family, address)
         return real_connect_ex(self, address)
 
-    def getaddrinfo(host: Any, *args: Any, **kwargs: Any) -> Any:
-        if not _is_loopback(host):
-            raise NetworkBlockedError(f"tests may not look up {host!r}")
-        return real_getaddrinfo(host, *args, **kwargs)
-
     def sendto(self: socket.socket, *args: Any) -> int:
         _check(self.family, args[-1])
         return real_sendto(self, *args)
-
-    def lookup(real: Any) -> Any:
-        def guarded(host: Any, *args: Any, **kwargs: Any) -> Any:
-            if not _is_loopback(host):
-                raise NetworkBlockedError(f"tests may not look up {host!r}")
-            return real(host, *args, **kwargs)
-
-        return guarded
 
     monkeypatch.setattr(socket.socket, "connect", connect)
     monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
@@ -75,15 +70,31 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     if hasattr(socket.socket, "sendmsg"):  # not on Windows
         real_sendmsg = socket.socket.sendmsg
 
+        # sendmsg takes its arguments by position only; the address is the fourth.
         def sendmsg(self: socket.socket, *args: Any) -> int:
             if len(args) >= 4:
                 _check(self.family, args[3])
             return int(real_sendmsg(self, *args))
 
         monkeypatch.setattr(socket.socket, "sendmsg", sendmsg)
-    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
-    for name in ("gethostbyname", "gethostbyname_ex", "gethostbyaddr"):
-        monkeypatch.setattr(socket, name, lookup(getattr(socket, name)))
+    for name in ("getaddrinfo", "gethostbyname", "gethostbyname_ex", "gethostbyaddr"):
+        monkeypatch.setattr(socket, name, _guard_lookup(getattr(socket, name)))
+
+
+_session_patch = pytest.MonkeyPatch()
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    # Coverage resolves a relative data file against each process's working directory,
+    # so spawned workers in a test's temporary directory would write data that is never
+    # combined. Pin it to the repo root before any test changes directory.
+    os.environ.setdefault("COVERAGE_FILE", str(config.rootpath / ".coverage"))
+    # Installed here, not in a fixture, so collection and fixtures of every scope are guarded.
+    _install_network_guard(_session_patch)
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    _session_patch.undo()
 
 
 @pytest.fixture(autouse=True)

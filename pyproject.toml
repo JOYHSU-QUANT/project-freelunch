@@ -27,7 +27,7 @@ select = ["E", "W", "F", "I", "B", "UP", "BLE", "S110", "S112", "DTZ"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "tools"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -36,7 +36,8 @@ addopts = "--strict-markers"
 
 # Thresholds are in docs/testing.md. CI runs pytest with --cov.
 [tool.coverage.run]
-source = ["src/freelunch"]
+# By package name: a path would resolve against each child process's working directory.
+source_pkgs = ["freelunch"]
 branch = true
 # Concurrency and crash tests run ledger code in child processes.
 concurrency = ["thread", "multiprocessing"]
@@ -44,5 +45,12 @@ patch = ["subprocess"]
 
 [tool.coverage.report]
 fail_under = 90
+# Code no test can reach. Money modules may not add their own exclusions.
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "@overload",
+    "assert_never\\(",
+    "^\\s*\\.\\.\\.$",
+]
 show_missing = true
 skip_covered = true
