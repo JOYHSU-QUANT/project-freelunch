@@ -84,6 +84,10 @@ Use these Chinese headings:
 For a tests-only diff, write only 「測試」. For a docs-only or config-only diff, 「改動」
 (changes) and 「原因」 (reason) are enough.
 
+Start with one `Closes #N` or `Refs #N` line per counted issue the PR finishes or partly
+finishes, as in the Issues section of
+`docs/development-workflow.md`.
+
 ### 8. Public-repo security check
 
 This repo is public, and `.claude/` is committed too. Stage the files to commit first (list

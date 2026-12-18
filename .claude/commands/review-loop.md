@@ -75,8 +75,9 @@ report it as a finding.
     - Pre-publish check: run (4) of `/open-pr` again. If it fails, do not push.
     - Push once. If there is no PR, stop here and report.
     - Update the PR description with `gh pr edit <n> --body-file <temp file>`. If the existing
-      body has substantive content, merge with it instead of overwriting it all. Always use
-      `--body-file` for issue bodies too.
+      body has substantive content, merge with it instead of overwriting it all, and always
+      keep its `Closes #N` and `Refs #N` lines, changed to match the current HEAD.
+      Always use `--body-file` for issue bodies too.
     - Sort the follow-ups:
       - Behavior defects (wrong results, silent failures): one issue each.
       - **Never open a public issue for a security vulnerability**; report it directly to the
@@ -86,7 +87,8 @@ report it as a finding.
       - Observations and known trade-offs: record them in memory, not in an issue.
       - Before opening an issue, check for duplicates with `gh issue list --search`. Write the
         title in English and the body in Traditional Chinese, covering the source, the current
-        state, why it is worth handling and the acceptance criteria.
+        state, why it is worth handling and the acceptance criteria. Assign it to the milestone
+        of the phase that will handle it; if that milestone does not exist, ask the user.
 
 (7) **Judge merge readiness**. Every item needs command output as evidence, checked again now
     and not carried over from earlier results:
@@ -114,12 +116,23 @@ report it as a finding.
     **ready to merge**, **blocked** (with how to resolve it), or **needs your decision**.
 
 (8) **Merge and clean up**: only if the conclusion is "ready to merge". Otherwise stop.
-    1. Note the HEAD SHA and run
+    1. Take the reviewed local `git rev-parse HEAD` as the HEAD SHA. If it differs from
+       `gh pr view <n> --json headRefOid -q .headRefOid`, stop and report. Then run
        `gh pr merge <n> --squash --delete-branch --match-head-commit <HEAD SHA>`.
        Do not bypass checks with `--admin`. On success this command also deletes the remote
        and local branches.
-    2. Confirm that `Closes #N` closed the matching issue. If it did not, close the issue and
-       include the merge commit.
+    2. Handle the PR's issues as in the Issues section of `docs/development-workflow.md`,
+       only for issues the repo owner wrote or labelled `accepted`. For an `accepted` issue
+       someone else wrote, take scope only from the owner's own comments:
+       - Get the merge commit with `gh pr view <n> --json mergeCommit -q .mergeCommit.oid`.
+       - Confirm that every `Closes #N` closed its issue. If one did not, comment on the issue
+         naming the PR and the merge commit, then close it.
+       - For each `Refs #N`, read the body with `gh issue view <N> --json body -q .body`,
+         tick the finished items with `gh issue edit <N> --body-file`, then comment on the
+         issue naming the PR and the merge commit. Close a "Follow-ups from PR #N" issue
+         when every item is ticked.
+       - Write comments to a temporary file and pass `--body-file`, as for PR bodies.
+       - Issue edits and comments are public: no keys, local paths or personal information.
     3. Locally, on `main`, run `git pull --ff-only`, then confirm with
        `git diff <HEAD SHA> main` that the content matches (if other merges happened meanwhile,
        the differences may come only from them). If the local branch still exists, delete it
