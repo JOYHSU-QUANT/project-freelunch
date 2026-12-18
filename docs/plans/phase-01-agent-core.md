@@ -141,6 +141,7 @@ flowchart LR
 | Item | When |
 |---|---|
 | Confirm the fake-model completion criteria and PR order | Before PR 1 |
+| Create the `Phase 1` milestone and assign issues #5 and #8 to it | Before PR 1 |
 | Add a ledger schema version and the rules for reading other versions to the [ledger rules](../ledger.md) | Before PR 1 |
 | Document the existing GitHub Actions SHA pinning and add dependency update rules to the [architecture](../architecture.md#dependencies-and-checks) | Before PR 1 |
 | Define the fixed set of rejection reasons in the [architecture](../architecture.md#errors) | Before PR 2 |

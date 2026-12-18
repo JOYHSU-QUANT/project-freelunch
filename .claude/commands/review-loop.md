@@ -76,7 +76,8 @@ report it as a finding.
     - Push once. If there is no PR, stop here and report.
     - Update the PR description with `gh pr edit <n> --body-file <temp file>`. If the existing
       body has substantive content, merge with it instead of overwriting it all, and always
-      keep its `Closes #N` and `Refs #N` lines. Always use `--body-file` for issue bodies too.
+      keep its `Closes #N` and `Refs #N` lines, changed to match the current HEAD.
+      Always use `--body-file` for issue bodies too.
     - Sort the follow-ups:
       - Behavior defects (wrong results, silent failures): one issue each.
       - **Never open a public issue for a security vulnerability**; report it directly to the
@@ -122,11 +123,13 @@ report it as a finding.
        and local branches.
     2. Handle the PR's issues as in the Issues section of `docs/development-workflow.md`,
        only for issues the repo owner wrote or labelled `accepted`:
-       - Confirm that every `Closes #N` closed its issue. If one did not, close it with a
-         comment naming the PR and the merge commit.
-       - For each `Refs #N`, tick the finished items in the issue body with
-         `gh issue edit --body-file`, then comment the PR and the merge commit. Close the
-         issue when every item is ticked.
+       - Get the merge commit with `gh pr view <n> --json mergeCommit -q .mergeCommit.oid`.
+       - Confirm that every `Closes #N` closed its issue. If one did not, comment on the issue
+         naming the PR and the merge commit, then close it.
+       - For each `Refs #N`, read the body with `gh issue view <N> --json body -q .body`,
+         tick the finished items with `gh issue edit <N> --body-file`, then comment on the
+         issue naming the PR and the merge commit. Close the issue when every item is ticked.
+       - Write comments to a temporary file and pass `--body-file`, as for PR bodies.
        - Issue edits and comments are public: no keys, local paths or personal information.
     3. Locally, on `main`, run `git pull --ff-only`, then confirm with
        `git diff <HEAD SHA> main` that the content matches (if other merges happened meanwhile,
