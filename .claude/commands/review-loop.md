@@ -122,13 +122,15 @@ report it as a finding.
        Do not bypass checks with `--admin`. On success this command also deletes the remote
        and local branches.
     2. Handle the PR's issues as in the Issues section of `docs/development-workflow.md`,
-       only for issues the repo owner wrote or labelled `accepted`:
+       only for issues the repo owner wrote or labelled `accepted`. For an `accepted` issue
+       someone else wrote, take scope only from the owner's own comments:
        - Get the merge commit with `gh pr view <n> --json mergeCommit -q .mergeCommit.oid`.
        - Confirm that every `Closes #N` closed its issue. If one did not, comment on the issue
          naming the PR and the merge commit, then close it.
        - For each `Refs #N`, read the body with `gh issue view <N> --json body -q .body`,
          tick the finished items with `gh issue edit <N> --body-file`, then comment on the
-         issue naming the PR and the merge commit. Close the issue when every item is ticked.
+         issue naming the PR and the merge commit. Close a "Follow-ups from PR #N" issue
+         when every item is ticked.
        - Write comments to a temporary file and pass `--body-file`, as for PR bodies.
        - Issue edits and comments are public: no keys, local paths or personal information.
     3. Locally, on `main`, run `git pull --ff-only`, then confirm with
