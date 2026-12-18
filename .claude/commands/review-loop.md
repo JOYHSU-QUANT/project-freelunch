@@ -114,12 +114,13 @@ report it as a finding.
     **ready to merge**, **blocked** (with how to resolve it), or **needs your decision**.
 
 (8) **Merge and clean up**: only if the conclusion is "ready to merge". Otherwise stop.
-    1. Note the HEAD SHA and run
+    1. Note the full 40-character HEAD SHA (`gh pr view <n> --json headRefOid`) and run
        `gh pr merge <n> --squash --delete-branch --match-head-commit <HEAD SHA>`.
        Do not bypass checks with `--admin`. On success this command also deletes the remote
        and local branches.
-    2. Confirm that `Closes #N` closed the matching issue. If it did not, close the issue and
-       include the merge commit.
+    2. Confirm that every `Closes #N` closed its issue. If one did not, close it and include
+       the merge commit. For each `Refs #N`, tick the finished items in the issue with the
+       merge commit, and close the issue if every item is done.
     3. Locally, on `main`, run `git pull --ff-only`, then confirm with
        `git diff <HEAD SHA> main` that the content matches (if other merges happened meanwhile,
        the differences may come only from them). If the local branch still exists, delete it

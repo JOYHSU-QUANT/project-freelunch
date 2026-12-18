@@ -27,7 +27,10 @@ Open a GitHub PR from the current branch to `main`:
       Read it once before sending, and rewrite it if it contains any Chinese.
     - **Body in Traditional Chinese**: if the commit-ready exit round has just run, reuse its
       PR description. Otherwise summarize what changed and why from the commits in (3).
-      If there is a matching issue, make the first line `Closes #N`.
+      Search open issues again (`gh issue list --state open --search "<module or keyword>"`).
+      Start the body with `Closes #N` for each issue this PR fully resolves, and `Refs #N`
+      with the finished items for each one it partly resolves. Explain any related issue it
+      defers.
     - The PR is public: no keys, local paths, IPs, emails or personal information.
 (7) Report the PR link, then run `/review-loop` in the same turn without stopping to ask.
 
