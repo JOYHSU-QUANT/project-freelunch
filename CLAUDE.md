@@ -2,7 +2,8 @@
 
 Before writing or reviewing code, read the [experiment rules](docs/experiment-rules.md)
 and [architecture](docs/architecture.md). Before work that involves money or the ledger, also
-read the [ledger rules](docs/ledger.md). See the [README](README.md) for the roadmap.
+read the [ledger rules](docs/ledger.md). Before writing tests, read the
+[testing rules](docs/testing.md). See the [README](README.md) for the roadmap.
 
 ## Public repo
 

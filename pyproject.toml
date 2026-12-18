@@ -7,7 +7,7 @@ requires-python = "==3.12.*"
 dependencies = []
 
 [dependency-groups]
-dev = ["mypy", "pytest", "ruff"]
+dev = ["mypy", "pytest", "pytest-cov", "ruff"]
 
 [build-system]
 requires = ["hatchling"]
@@ -27,9 +27,32 @@ select = ["E", "W", "F", "I", "B", "UP", "BLE", "S110", "S112", "DTZ"]
 
 [tool.mypy]
 strict = true
-files = ["src"]
+files = ["src", "tests", "tools"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "--strict-markers"
+
+# Thresholds are in docs/testing.md. CI runs pytest with --cov.
+[tool.coverage.run]
+# By package name: a path would resolve against each child process's working directory.
+source_pkgs = ["freelunch"]
+branch = true
+# Concurrency and crash tests run ledger code in child processes.
+concurrency = ["thread", "multiprocessing"]
+patch = ["subprocess"]
+
+[tool.coverage.report]
+# Report unimported files in folders without __init__.py too.
+include_namespace_packages = true
+fail_under = 90
+# Code no test can reach. Money modules may not add their own exclusions.
+exclude_also = [
+    "^\\s*if TYPE_CHECKING:",
+    "^\\s*@(typing\\.)?overload\\b",
+    "^\\s*(typing\\.)?assert_never\\(",
+    "^\\s*\\.\\.\\.$",
+]
+show_missing = true
+skip_covered = true
