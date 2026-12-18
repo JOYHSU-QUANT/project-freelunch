@@ -27,7 +27,7 @@ flowchart LR
 | Report | Record the checks run, their results, and any that were skipped or failed. |
 | Review and merge | Follow the [repo workflow](../CLAUDE.md#workflow) and the [protected paths rules](architecture.md#protected-paths). |
 | Close the phase | Check the acceptance criteria against the merged code and mark the plan complete when they pass. |
-| Milestone check | Before closing, confirm the milestone exists with `gh api repos/{owner}/{repo}/milestones?state=all`. |
+| Milestone check | Before closing, `gh api 'repos/{owner}/{repo}/milestones?state=all' --jq '.[] \| select(.title=="Phase N") \| .number'` prints a number. |
 | Phase issues | Before closing, `gh issue list --milestone "Phase N" --state open` returns nothing. |
 | Open items | Before closing, move each unfinished decision or prerequisite in the plan to [To be decided later](experiment-rules.md#5-to-be-decided-later) or the next plan. |
 | Phase results | Record the merged PR links and any deferred work with its acceptance criteria. |
@@ -43,7 +43,7 @@ Anyone can open an issue on this public repo, so only issues the project owner w
 | Other issues | List other matching issues to the project owner. |
 | Untouched issues | Never add other issues to scope, tick them, or close them. |
 | Search | Before implementing a PR, search open issues by module and keyword with `gh issue list --state open --search <words> --json number,title,author,labels`. |
-| Check authors | Compare each author with `gh repo view --json owner -q .owner.login` to find the counted issues. |
+| Check authors | An issue is counted if its author matches `gh repo view --json owner -q .owner.login` or its labels include `accepted`. |
 | Scope | The PR resolves each related counted issue or states why it is deferred. |
 | Milestone | Assign every counted issue to the milestone of the phase that will handle it. |
 | Deferred issue | Move a deferred issue to the milestone of the later phase that will handle it. |
@@ -54,7 +54,7 @@ Anyone can open an issue on this public repo, so only issues the project owner w
 | PR body | Start the body with one `Closes #N` or `Refs #N` line per counted issue. |
 | Body updates | Keep these lines when the body is updated, changing them to match the current HEAD. |
 | Closed by merge | After merge, confirm that each `Closes #N` closed its issue. |
-| Missed close | If an issue stayed open, close it with a comment on the issue naming the PR and merge commit. |
+| Missed close | If a `Closes #N` issue stayed open, close it with a comment on the issue naming the PR and merge commit. |
 | Ticked items | After merge, tick each finished item of a `Refs #N` issue in its body, then comment on the issue naming the PR and merge commit. |
 | Close a checklist | Close a checklist issue when every item is ticked. |
 | Public text | Issue edits and comments follow the [public repo rules](../CLAUDE.md#public-repo). |
