@@ -84,6 +84,8 @@ defines how to write and run tests.
 | Child processes | Coverage includes subprocesses and `multiprocessing` workers. |
 | Crash paths | A child ended with `os._exit` saves no coverage, so cover the same code in-process too. |
 
+Run both from the repo root, because coverage finds its configuration and data there.
+
 ```bash
 uv run pytest -q -rs --cov
 uv run python tools/check_coverage.py

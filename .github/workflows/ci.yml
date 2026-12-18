@@ -44,3 +44,16 @@ jobs:
         run: uv run --no-sync pytest -q -rs --cov
       - name: Money module coverage
         run: uv run --no-sync python tools/check_coverage.py
+
+  # Branch protection requires this name, so it passes only if every platform passed.
+  result:
+    name: lint, types, tests
+    needs: checks
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every platform to pass
+        env:
+          RESULT: ${{ needs.checks.result }}
+        run: test "$RESULT" = "success"
