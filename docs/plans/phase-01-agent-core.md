@@ -130,7 +130,6 @@ flowchart LR
 | Item | Rule |
 |---|---|
 | Phase 1 | It closes after all four PRs merge and the acceptance checks pass. |
-| Open items | Before closing, each row in [Decisions and prerequisites](#decisions-and-prerequisites) is done or moved to [To be decided later](../experiment-rules.md#5-to-be-decided-later) or the next plan. |
 | Merge decision | All four PRs are expected to touch [protected paths](../architecture.md#protected-paths), so the project owner decides. |
 
 ## Decisions and prerequisites
