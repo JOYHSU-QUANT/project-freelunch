@@ -130,6 +130,7 @@ flowchart LR
 | Item | Rule |
 |---|---|
 | Phase 1 | It closes after all four PRs merge and the acceptance checks pass. |
+| Open items | Before closing, each row in [Decisions and prerequisites](#decisions-and-prerequisites) is done or moved to [To be decided later](../experiment-rules.md#5-to-be-decided-later) or the next plan. |
 | Merge decision | All four PRs are expected to touch [protected paths](../architecture.md#protected-paths), so the project owner decides. |
 
 ## Decisions and prerequisites
@@ -137,10 +138,11 @@ flowchart LR
 | Item | When |
 |---|---|
 | Confirm the fake-model completion criteria and PR order | Before PR 1 |
-| Add ledger schema version, backup, and restore compatibility rules to the [ledger rules](../ledger.md) | Before PR 1 |
-| Add dependency update and GitHub Actions SHA pinning rules to the [architecture](../architecture.md#dependencies-and-checks) | Before PR 1 |
-| Define run log fields, fixed rejection reasons, kept summaries, and redaction | Before PR 4 |
+| Add a ledger schema version and the rules for reading other versions to the [ledger rules](../ledger.md) | Before PR 1 |
+| Document the existing GitHub Actions SHA pinning and add dependency update rules to the [architecture](../architecture.md#dependencies-and-checks) | Before PR 1 |
+| Define the fixed set of rejection reasons in the [architecture](../architecture.md#errors) | Before PR 2 |
 | Set the call timeout in `budget/limits.py` and the approved model list | In PR 2 |
+| Add backup rules and which backups can be restored to the [ledger rules](../ledger.md), with item 5 of issue #5 | Before PR 3 |
+| Define run log fields, kept summaries, and redaction in the [architecture](../architecture.md) | Before PR 4 |
 | Set the step and run time limits in `budget/limits.py` | In PR 4 |
 | Check the applicable [process isolation and provider prerequisites](../architecture.md#process-isolation) | Before connecting a real key or enabling agent code execution or file writes |
-| Define provider usage reconciliation and the handling of overruns, unrecorded costs, and key leaks | Before connecting a real key |
