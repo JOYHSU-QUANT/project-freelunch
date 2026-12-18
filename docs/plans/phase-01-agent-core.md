@@ -137,6 +137,10 @@ flowchart LR
 | Item | When |
 |---|---|
 | Confirm the fake-model completion criteria and PR order | Before PR 1 |
+| Add ledger schema version, backup, and restore compatibility rules to the [ledger rules](../ledger.md) | Before PR 1 |
+| Add dependency update and GitHub Actions SHA pinning rules to the [architecture](../architecture.md#dependencies-and-checks) | Before PR 1 |
+| Define run log fields, fixed rejection reasons, kept summaries, and redaction | Before PR 4 |
 | Set the call timeout in `budget/limits.py` and the approved model list | In PR 2 |
 | Set the step and run time limits in `budget/limits.py` | In PR 4 |
 | Check the applicable [process isolation and provider prerequisites](../architecture.md#process-isolation) | Before connecting a real key or enabling agent code execution or file writes |
+| Define provider usage reconciliation and the handling of overruns, unrecorded costs, and key leaks | Before connecting a real key |

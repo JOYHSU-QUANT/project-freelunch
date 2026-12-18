@@ -146,6 +146,8 @@ flowchart LR
 |---|---|
 | Phase 2 | Which actions the agent may take independently and which need human approval |
 | Phase 2 | How to request approval and what happens when there is no reply |
+| Phase 2 | How the agent treats untrusted content from web pages and tools |
+| Phase 2 | How prompt changes are reviewed and tested |
 | Phase 5 | Responsibility for the receiving account, taxes, and platform terms |
 | Phase 5 | Prohibited ways of earning, including spam, fake reviews, impersonation, and high-risk trading |
 | Phase 5 | Conditions for requesting seed capital |
