@@ -60,6 +60,11 @@ for modules, model calls, and errors.
 | Time format | Use timezone-aware datetimes and one UTC ISO 8601 text format with microseconds. |
 | Write time | Read each entry's write time inside the transaction and reject a time earlier than the latest entry. |
 | Test/live mark | Set an immutable mark at creation. |
+| Schema version | Store an integer schema version with the test/live mark at creation, protected by the same triggers. |
+| Current version | The `ledger` module defines one current version, starting at 1. |
+| Other versions | A missing, older, or newer version makes the ledger unreadable. |
+| Version changes | A PR that changes the schema raises the current version. |
+| Upgrades | Add upgrade rules here before the current version passes 1. |
 | Matching model | Fake models require test ledgers, and real providers require live ledgers. |
 | Test ledgers | They follow the same rules and are excluded from experiment results. |
 

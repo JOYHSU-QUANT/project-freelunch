@@ -38,7 +38,7 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Step permission | `agent` gets permission from `budget` before each step, including steps without a model call. |
 | Step and time limits | `budget` counts from zero for each run and refuses steps and calls past either limit. |
 | Remaining time | `budget` refuses a call whose full timeout does not fit in the remaining run time. |
-| Import test | The first PR adding these modules also tests imports in `src/`. |
+| Import test | Each PR that adds a module adds it to the import test. |
 
 ### Protected paths
 
@@ -166,6 +166,13 @@ Refuse when money or permissions are uncertain.
 | Dependencies | Prefer the standard library and justify new runtime dependencies in the PR. |
 | Merge | Ruff, strict mypy, pytest, and the [coverage thresholds](testing.md#coverage) must pass in CI on Linux and Windows. |
 | Pre-commit hook tests | They skip locally without gitleaks and fail in CI without it. |
+| GitHub Actions | Pin each third-party action to a full commit SHA, with its version in a comment. |
+| Downloaded tools | Pin the version and check the download against the SHA256 from the tool's published checksums. |
+| uv and Python | CI pins the uv version, and `requires-python` pins Python 3.12. |
+| Python packages | `uv.lock` pins exact versions with hashes, and CI installs with `uv sync --locked`. |
+| Update PRs | Update dependencies only in a PR that lists each version change and nothing else. |
+| Update sources | Read each update's release notes, and take new SHAs and hashes only from the official source. |
+| Update timing | Check for updates at the start of each phase, and right away for a security advisory. |
 
 ```bash
 uv sync --locked

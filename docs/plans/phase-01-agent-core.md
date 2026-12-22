@@ -92,6 +92,7 @@ flowchart LR
 | 1–4 | Imports | Tests enforce the [module boundaries](../architecture.md#modules) for every module added so far. |
 | 1 | Append-only | Updates, deletes, replacements, and duplicate settlements are rejected. |
 | 1 | Opening the ledger | A missing ledger and both test/live mark mismatches are rejected. |
+| 1 | Schema version | A missing, older, or newer schema version makes the ledger unreadable. |
 | 1 | Real-provider mismatch | The test uses a stand-in configuration marked as a real provider and calls no real API. |
 | 1 | Other ledger rules | Invalid file names, backward time, invalid corrections, and missing reasons are rejected. |
 | 1 | Existing files | Create refuses when a ledger, companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
@@ -141,9 +142,6 @@ flowchart LR
 | Item | When |
 |---|---|
 | Confirm the fake-model completion criteria and PR order | Before PR 1 |
-| Create the `Phase 1` milestone and the `accepted` label, and assign issues #5 and #8 to the milestone | Before PR 1 |
-| Add a ledger schema version and the rules for reading other versions to the [ledger rules](../ledger.md) | Before PR 1 |
-| Document the existing GitHub Actions SHA pinning and add dependency update rules to the [architecture](../architecture.md#dependencies-and-checks) | Before PR 1 |
 | Define the fixed set of rejection reasons in the [architecture](../architecture.md#errors) | Before PR 2 |
 | Set the call timeout in `budget/limits.py` and the approved model list | In PR 2 |
 | Add backup rules and which backups can be restored to the [ledger rules](../ledger.md), with item 5 of issue #5 | Before PR 3 |

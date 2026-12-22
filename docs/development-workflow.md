@@ -27,17 +27,16 @@ flowchart LR
 | Report | Record the checks run, their results, and any that were skipped or failed. |
 | Review and merge | Follow the [repo workflow](../CLAUDE.md#workflow) and the [protected paths rules](architecture.md#protected-paths). |
 | Close the phase | Check the acceptance criteria against the merged code and mark the plan complete when they pass. |
-| Milestone check | Before closing, the [milestone command](#milestone-command) prints a number. |
-| Phase issues | Before closing, `gh issue list --milestone "Phase N" --state open` returns nothing. |
+| Milestone check | Before closing, the [milestone command](#milestone-command) prints the milestone number and `open=0`. |
 | Open items | Before closing, move each unfinished decision or prerequisite in the plan to [To be decided later](experiment-rules.md#5-to-be-decided-later) or the next plan. |
 | Phase results | Record the merged PR links and any deferred work with its acceptance criteria. |
 
 ### Milestone command
 
-Run it in Git Bash, replacing `Phase N` with the phase.
+Run it in Git Bash, replacing `Phase N` with the phase. It reads the count from the milestone, because issue search can lag behind recent changes.
 
 ```bash
-gh api --paginate 'repos/{owner}/{repo}/milestones?state=all' --jq '.[] | select(.title=="Phase N") | .number'
+gh api --paginate 'repos/{owner}/{repo}/milestones?state=all' --jq '.[] | select(.title=="Phase N") | "\(.number) open=\(.open_issues)"'
 ```
 
 ## Issues
