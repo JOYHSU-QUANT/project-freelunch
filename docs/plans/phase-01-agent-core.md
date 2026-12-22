@@ -93,6 +93,8 @@ flowchart LR
 | 1 | Append-only | Updates, deletes, replacements, and duplicate settlements are rejected. |
 | 1 | Opening the ledger | A missing ledger and both test/live mark mismatches are rejected. |
 | 1 | Schema version | A missing, older, or newer schema version makes the ledger unreadable. |
+| 1 | Metadata | A second metadata row or a changed table or trigger definition makes the ledger unreadable. |
+| 1 | Version test | A test fails when the expected schema changes without a new version. |
 | 1 | Real-provider mismatch | The test uses a stand-in configuration marked as a real provider and calls no real API. |
 | 1 | Other ledger rules | Invalid file names, backward time, invalid corrections, and missing reasons are rejected. |
 | 1 | Existing files | Create refuses when a ledger, companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
@@ -144,7 +146,7 @@ flowchart LR
 | Confirm the fake-model completion criteria and PR order | Before PR 1 |
 | Define the fixed set of rejection reasons in the [architecture](../architecture.md#errors) | Before PR 2 |
 | Set the call timeout in `budget/limits.py` and the approved model list | In PR 2 |
-| Add backup rules and which backups can be restored to the [ledger rules](../ledger.md), with item 5 of issue #5 | Before PR 3 |
+| Add backup rules and which backups can be restored, including other schema versions, to the [ledger rules](../ledger.md), with item 5 of issue #5 | Before PR 3 |
 | Define run log fields, kept summaries, and redaction in the [architecture](../architecture.md) | Before PR 4 |
 | Set the step and run time limits in `budget/limits.py` | In PR 4 |
 | Check the applicable [process isolation and provider prerequisites](../architecture.md#process-isolation) | Before connecting a real key or enabling agent code execution or file writes |

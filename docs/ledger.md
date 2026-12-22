@@ -56,14 +56,18 @@ for modules, model calls, and errors.
 | Creation | Only `admin` creates a ledger. |
 | Opening the file | Opening a ledger file never creates one. |
 | File name | Require a `.db` suffix, covered by git ignore and pre-commit. |
-| Unreadable | A missing file, table, trigger, first entry, or test/live mark makes the ledger unreadable and never means zero spending. |
+| Unreadable | A missing file, table, trigger, first entry, test/live mark, or schema version makes the ledger unreadable and never means zero spending. |
 | Time format | Use timezone-aware datetimes and one UTC ISO 8601 text format with microseconds. |
 | Write time | Read each entry's write time inside the transaction and reject a time earlier than the latest entry. |
-| Test/live mark | Set an immutable mark at creation. |
-| Schema version | Store an integer schema version with the test/live mark at creation, protected by the same triggers. |
+| Metadata row | Store the test/live mark and an integer schema version in one metadata row written at creation. |
+| Metadata protection | Triggers reject any insert, update, or delete of metadata after creation. |
+| Reading metadata | Require exactly one metadata row. |
 | Current version | The `ledger` module defines one current version, starting at 1. |
 | Other versions | A missing, older, or newer version makes the ledger unreadable. |
+| Schema check | On opening, compare the file's table and trigger definitions with the expected schema for its version. |
+| Schema difference | Any difference makes the ledger unreadable. |
 | Version changes | A PR that changes the schema raises the current version. |
+| Version test | A test fails when the expected schema changes without a new version. |
 | Upgrades | Add upgrade rules here before the current version passes 1. |
 | Matching model | Fake models require test ledgers, and real providers require live ledgers. |
 | Test ledgers | They follow the same rules and are excluded from experiment results. |

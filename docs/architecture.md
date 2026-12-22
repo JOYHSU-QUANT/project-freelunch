@@ -166,13 +166,22 @@ Refuse when money or permissions are uncertain.
 | Dependencies | Prefer the standard library and justify new runtime dependencies in the PR. |
 | Merge | Ruff, strict mypy, pytest, and the [coverage thresholds](testing.md#coverage) must pass in CI on Linux and Windows. |
 | Pre-commit hook tests | They skip locally without gitleaks and fail in CI without it. |
-| GitHub Actions | Pin each third-party action to a full commit SHA, with its version in a comment. |
+| GitHub Actions | Pin every action except local ones to a full commit SHA, with its version in a comment. |
 | Downloaded tools | Pin the version and check the download against the SHA256 from the tool's published checksums. |
-| uv and Python | CI pins the uv version, and `requires-python` pins Python 3.12. |
-| Python packages | `uv.lock` pins exact versions with hashes, and CI installs with `uv sync --locked`. |
-| Update PRs | Update dependencies only in a PR that lists each version change and nothing else. |
-| Update sources | Read each update's release notes, and take new SHAs and hashes only from the official source. |
-| Update timing | Check for updates at the start of each phase, and right away for a security advisory. |
+| uv | CI pins the uv version and requires checksums for its download. |
+| Python | `requires-python` pins Python 3.12. |
+| Build backend | Use `uv_build` within the pinned uv version, so uv builds the project without downloading a backend. |
+| Python packages | `uv.lock` pins exact versions with hashes. |
+| CI install | CI installs with `uv sync --locked`. |
+| Version bounds | Leave version bounds out of `pyproject.toml`, because `uv.lock` pins every version. |
+| Update PRs | Update dependencies only in a PR that changes nothing else. |
+| Listed changes | List every version change, including indirect packages that `uv.lock` changes. |
+| Release notes | Read each update's release notes. |
+| Action SHAs | Confirm an action's new SHA from the upstream repo's tag. |
+| Other sources | Take new hashes only from the tool's official source. |
+| Update timing | Check for updates at the start of each phase, and at least every 3 months. |
+| Security advisories | GitHub's Dependabot alerts report them, and each one is handled right away. |
+| Update bots | Never let a bot open update PRs. |
 
 ```bash
 uv sync --locked

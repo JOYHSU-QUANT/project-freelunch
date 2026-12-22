@@ -10,11 +10,9 @@ dependencies = []
 dev = ["mypy", "pytest", "pytest-cov", "ruff"]
 
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/freelunch"]
+# uv builds this itself when the version matches, so CI downloads no build backend.
+requires = ["uv_build>=0.11.18,<0.12"]
+build-backend = "uv_build"
 
 [tool.ruff]
 line-length = 100
