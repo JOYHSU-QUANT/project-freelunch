@@ -152,7 +152,7 @@ Refuse when money or permissions are uncertain.
 | Fake model | Success, timeout, refused connection, missing cost, cost above reservation |
 | Limits | Exact limit, one micro-USD over, concurrent calls, step and time limits |
 | Calls | Crash after reservation, settlement on the next UTC day or month, cost above reservation |
-| Ledger | Missing ledger, failed settlement and repair, unrecorded cost that cannot be saved |
+| Ledger | Missing ledger, schema or metadata mismatch, failed settlement and repair, unrecorded cost that cannot be saved |
 | Controls | Block while stopped, both controls surviving restart |
 | Test/live mark | Test ledger with a real provider, live ledger with the fake model |
 | Opening spend | Resume and lift refused before it, older opening spend in a restored backup |
@@ -173,14 +173,15 @@ Refuse when money or permissions are uncertain.
 | Build backend | Use `uv_build` within the pinned uv version, so uv builds the project without downloading a backend. |
 | Python packages | `uv.lock` pins exact versions with hashes. |
 | CI install | CI installs with `uv sync --locked`. |
-| Version bounds | Leave version bounds out of `pyproject.toml`, because `uv.lock` pins every version. |
+| Version bounds | Leave version bounds out of `dependencies` and `dependency-groups`, because `uv.lock` pins them. |
 | Update PRs | Update dependencies only in a PR that changes nothing else. |
 | Listed changes | List every version change, including indirect packages that `uv.lock` changes. |
 | Release notes | Read each update's release notes. |
 | Action SHAs | Confirm an action's new SHA from the upstream repo's tag. |
 | Other sources | Take new hashes only from the tool's official source. |
 | Update timing | Check for updates at the start of each phase, and at least every 3 months. |
-| Security advisories | GitHub's Dependabot alerts report them, and each one is handled right away. |
+| Security advisories | GitHub's Dependabot alerts report them. |
+| Advisory handling | Handle each advisory right away. |
 | Update bots | Never let a bot open update PRs. |
 
 ```bash

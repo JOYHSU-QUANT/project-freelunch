@@ -93,7 +93,8 @@ flowchart LR
 | 1 | Append-only | Updates, deletes, replacements, and duplicate settlements are rejected. |
 | 1 | Opening the ledger | A missing ledger and both test/live mark mismatches are rejected. |
 | 1 | Schema version | A missing, older, or newer schema version makes the ledger unreadable. |
-| 1 | Metadata | A second metadata row or a changed table or trigger definition makes the ledger unreadable. |
+| 1 | Metadata | Triggers reject a metadata insert, update, or delete after creation. |
+| 1 | Schema mismatch | A second metadata row or a changed, missing, or extra schema entry makes the ledger unreadable. |
 | 1 | Version test | A test fails when the expected schema changes without a new version. |
 | 1 | Real-provider mismatch | The test uses a stand-in configuration marked as a real provider and calls no real API. |
 | 1 | Other ledger rules | Invalid file names, backward time, invalid corrections, and missing reasons are rejected. |

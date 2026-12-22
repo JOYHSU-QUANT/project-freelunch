@@ -64,7 +64,7 @@ for modules, model calls, and errors.
 | Reading metadata | Require exactly one metadata row. |
 | Current version | The `ledger` module defines one current version, starting at 1. |
 | Other versions | A missing, older, or newer version makes the ledger unreadable. |
-| Schema check | On opening, compare the file's table and trigger definitions with the expected schema for its version. |
+| Schema check | On opening, compare every schema entry in the file, including extra ones, with the expected schema for its version. |
 | Schema difference | Any difference makes the ledger unreadable. |
 | Version changes | A PR that changes the schema raises the current version. |
 | Version test | A test fails when the expected schema changes without a new version. |
