@@ -171,6 +171,7 @@ Refuse when money or permissions are uncertain.
 | uv | CI pins the uv version and requires checksums for its download. |
 | Python | `requires-python` pins Python 3.12. |
 | Build backend | Use `uv_build` within the pinned uv version, so uv builds the project without downloading a backend. |
+| uv updates | Change the `uv_build` bounds in the same PR as CI's uv version. |
 | Python packages | `uv.lock` pins exact versions with hashes. |
 | CI install | CI installs with `uv sync --locked`. |
 | Version bounds | Leave version bounds out of `dependencies` and `dependency-groups`, because `uv.lock` pins them. |

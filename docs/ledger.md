@@ -61,7 +61,7 @@ for modules, model calls, and errors.
 | Write time | Read each entry's write time inside the transaction and reject a time earlier than the latest entry. |
 | Metadata row | Store the test/live mark and an integer schema version in one metadata row written at creation. |
 | Metadata protection | Triggers reject any insert, update, or delete of metadata after creation. |
-| Reading metadata | Require exactly one metadata row. |
+| Reading metadata | Any number of metadata rows other than one makes the ledger unreadable. |
 | Current version | The `ledger` module defines one current version, starting at 1. |
 | Other versions | A missing, older, or newer version makes the ledger unreadable. |
 | Schema check | On opening, compare every schema entry in the file, including extra ones, with the expected schema for its version. |
