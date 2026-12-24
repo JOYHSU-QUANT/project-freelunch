@@ -25,9 +25,14 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Call types | `budget` owns the request and response types used by `agent`. |
 | Agent reads | `agent` reads the remaining allowance, stop, and block through `budget`. |
 | Agent restrictions | `agent` cannot write the ledger, change limits, lift controls, supply a time, or record income. |
-| Admin commands | `admin` creates, replaces, or restores the ledger, stops, resumes, lifts blocks, and settles unrecorded costs with any required block. |
-| Admin interface | A human runs `python -m freelunch.admin <command>` and gives amounts as arguments. Before writing an entry, `admin` shows the UTC date and every raised amount and writes only after the human types `yes`. |
-| Run lock | `state` holds an OS file lock on a file named after the ledger with a `.lock` suffix, using `msvcrt` on Windows and `fcntl` elsewhere. |
+| Admin commands | `admin` creates, replaces, or restores the ledger, stops, resumes, blocks, lifts blocks, and settles unrecorded costs with any required block. |
+| Admin interface | A human runs `python -m freelunch.admin <command> <ledger name>` from the repo root and gives every input as an argument. Every command needs an explicit ledger name. |
+| Amounts | Humans type USD as decimal text, e.g. `--month-total-usd 12.34`. `admin` parses it directly as `Decimal`, converts it exactly to micro-USD, and never rounds it. It rejects more than six decimal places, negative values, exponents, and non-finite values. |
+| Show first | A command run without its amounts or other inputs shows what it would use, including the UTC date, and exits without writing. |
+| Confirmation | Except for stop, `admin` shows the entry and the UTC date, and for opening spend each amount before and after it was raised, then writes only if the human types exactly `yes`. Anything else, or the end of input, writes nothing and exits with an error. |
+| Terminal | Except for stop, `admin` refuses to write unless stdin and stdout are an interactive terminal, so a program cannot answer for a human. Tests replace the terminal check. |
+| Stop | Writes at once with its reason, without the run lock or a confirmation, because it is the emergency control. |
+| Run lock | `state` locks `<name>.db.lock` without waiting, with `msvcrt.locking` and `LK_NBLCK` on byte 0 on Windows and `fcntl.flock` with `LOCK_EX` and `LOCK_NB` elsewhere, so a held lock refuses at once. The file stays open while the lock is held and is never deleted, moved, or archived. |
 | Other entries | `admin` records every entry that `budget` does not write. |
 | Clock module | Every module may import `clock`, which imports nothing. |
 | Clock | `__main__` and `admin` each choose the clock for the modules they use. |
@@ -72,6 +77,7 @@ A local fake-model run can use one process. Import rules alone cannot contain de
 | Run the gateway in a separate process | Yes | Yes |
 | Deny the agent process access to the key | Yes | Yes |
 | Deny the agent process write access to the ledger and code | Yes | Yes |
+| Deny the agent process any way to run `freelunch.admin` | Yes | Yes |
 | Enforce step and time limits outside the agent process | Yes | Yes |
 | Compare the ledger with the provider's usage records to detect unrecorded costs | Yes | — |
 | Meet the [experiment's budget requirement](experiment-rules.md#4-technology) | Yes | — |

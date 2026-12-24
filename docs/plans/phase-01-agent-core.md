@@ -1,6 +1,6 @@
 # Phase 1 · Agent Core
 
-**Status** — Confirmed
+**Status** — Confirmed · **Milestone** — Phase 1
 
 Implement the [experiment rules](../experiment-rules.md) using the [architecture](../architecture.md)
 and [ledger rules](../ledger.md).
@@ -94,8 +94,8 @@ flowchart LR
 | 1a | Clock | `clock` exists, and the import test allows every module to import it. |
 | 1a | Child coverage | A test proves that code run only in a spawned worker is covered. |
 | 1a | Child guard | A test proves that a spawned worker started from the test entry point cannot reach a non-loopback host. |
-| 1–3 | Coverage | `tools/check_coverage.py` passes for every [money module](../testing.md#coverage) the PR adds. |
-| 1–3 | Skips | `tools/check_skips.py` passes on the full test run. |
+| 1–4 | Coverage | `tools/check_coverage.py` passes for every [money module](../testing.md#coverage) the PR adds or changes. |
+| 1–4 | Skips | `tools/check_skips.py` passes on the full test run. |
 | 1–4 | Imports | Tests enforce the [module boundaries](../architecture.md#modules) for every module added so far. |
 | 1b | Append-only | Updates, deletes, replacements, and duplicate settlements are rejected. |
 | 1b | Opening the ledger | A missing ledger and both test/live mark mismatches are rejected. |
@@ -107,7 +107,9 @@ flowchart LR
 | 1b | Other ledger rules | Invalid file names, backward time, invalid corrections, and missing reasons are rejected. |
 | 1c | Existing files | Create refuses when a ledger, companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
 | 1c | Controls | A block can be recorded while stopped. |
-| 1c | Interrupted creation | No run can start, and repeating the command succeeds despite leftover temporary files. |
+| 1c | Interrupted creation | Opening the ledger under its final name is refused, and repeating the command succeeds despite leftover temporary files. |
+| 1c | File names | Name timestamps hold no `:`, a name collision refuses without overwriting, and create ignores the lock file and leftover temporary files. |
+| 1c | Admin input | Amounts with more than six decimal places, negative values, exponents, or non-finite values are rejected. Every write except stop is refused without an interactive terminal or an exact `yes`, and a command without its inputs writes nothing. |
 | 1c | Resume and lift | Both are refused before opening spend or without the run lock. |
 | 1c | Stop | It works while another process holds the run lock. |
 | 1c | Opening-spend amounts | Negative differences, a daily amount above the monthly amount, and zero totals are stored as the [ledger rules](../ledger.md#create-or-restore) require. |
@@ -132,7 +134,7 @@ flowchart LR
 | 3 | Interrupted restore | A repeated command shows every archived unrecorded-cost file, grouped by reservation month. |
 | 3 | Restored backup | Opening spend from before the latest restore does not allow resume or lift. |
 | 4 | Full path | A fake-model run completes and logs rejection reasons. |
-| 4 | Startup | A second active run, stop, block, or unrecorded costs prevent both recovery and a run. |
+| 4 | Startup | A second active run, stop, block, or unrecorded costs prevent both recovery and a run, while leftover temporary and archive files do not. |
 | 4 | Failed startup | An unreadable ledger, a mark mismatch, or a failed recovery write prevents the run. |
 | 4 | Run limits | `budget` refuses steps and calls past the step or time limit with a typed reason, and the run saves state and exits. |
 | 4 | Rejections | Only a per-call limit rejection lets the run continue. |

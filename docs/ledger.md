@@ -53,14 +53,19 @@ for modules, model calls, and errors.
 | Append-only | Triggers reject updates, deletes, and replacement inserts, including `INSERT OR REPLACE`. |
 | Settle once | Triggers reject a second settlement for a call. |
 | Proof | Test each prohibition. |
-| Creation | Only `admin` creates a ledger. |
+| Creation | Only `admin` creates a ledger. `ledger` provides the creation function, and only `admin` and tests call it. |
 | Opening the file | Opening a ledger file never creates one. |
 | File name | Require a `.db` suffix, covered by git ignore and pre-commit. |
-| Location | Keep ledgers in `data/` at the repo root by default, which git ignores. |
+| Location | Keep ledgers in `data/` under the working directory, so humans run `admin` from the repo root, where git ignores the folder. Only `admin` create makes the folder. |
+| Ledger names | Use only lowercase letters, digits, `_`, and `-`, so one ledger's name never matches another's temporary or archive name. |
 | Final names | The ledger `<name>.db`, its SQLite companion files, its unrecorded-cost file `<name>.db.unrecorded`, and its run lock `<name>.db.lock`. |
-| Temporary name | `<name>.db.tmp-<UTC timestamp>` |
-| Archive names | `<name>.db.archive-<UTC timestamp>`, followed by the archived file's own suffix after `<name>.db`. |
-| Name checks | Startup matches only the final names. Create, replace, restore, and repair also look for temporary and archive names. |
+| Name timestamps | `YYYYMMDDTHHMMSSffffffZ` in UTC from the injected clock, e.g. `20261224T031500123456Z`, because Windows forbids `:` in file names. One attempt uses one timestamp for every file it names. |
+| Temporary name | `<name>.db.tmp-<timestamp>`, plus SQLite's own companion suffixes. |
+| Archive names | `<name>.db.archive-<timestamp>` followed by the archived file's suffix after `<name>.db`, e.g. `x.db.archive-<timestamp>`, `x.db.archive-<timestamp>-wal`, and `x.db.archive-<timestamp>.unrecorded`. The lock file is never archived. |
+| No overwrite | Create temporary files exclusively and move files only in a way that fails if the target exists: `os.rename` on Windows, and `os.link` then removing the source elsewhere. A collision refuses the attempt; never add a counter. |
+| Startup names | Startup checks only the exact final paths of the ledger and its unrecorded-cost file. |
+| Create names | Create refuses on the files listed under [create or restore](#create-or-restore), lists leftover temporary files and continues, and never counts the lock file. |
+| Repair names | Repair reads only the final unrecorded-cost file. |
 | Unreadable | A missing file, table, trigger, first entry, test/live mark, or schema version makes the ledger unreadable and never means zero spending. |
 | Time format | Use timezone-aware datetimes and one UTC ISO 8601 text format with microseconds. |
 | Write time | Read each entry's write time inside the transaction and reject a time earlier than the latest entry. |
@@ -114,7 +119,7 @@ flowchart TD
 |---|---|
 | Preconditions | Take the run lock again and require an active stop. |
 | Archived costs | Show every archived unrecorded-cost file, grouped by reservation month. |
-| Damaged lines | Show them separately so a human can supply the call period and amount. |
+| Damaged lines | Show them separately and exit; the human reruns with each call period and amount as arguments. |
 | Date | Show the UTC date for confirmation and refuse the entry if the day changes afterward. |
 | Totals | After the stop, a human reads and enters the provider totals for the current UTC month and day. |
 | Missing monthly costs | Add archived costs reserved this UTC month that are missing from the provider's monthly total. |
@@ -140,7 +145,7 @@ flowchart TD
 
 | File | Rule |
 |---|---|
-| Location | Keep it next to the ledger, with the ledger filename as a prefix so git ignores it. |
+| Location | Keep it next to the ledger under its [final name](#storage-rules), so git ignores it. |
 | Format | Store one line per call with its call ID, amount, reservation time in UTC, and checksum. |
 | Append-only | Never rewrite a line. |
 | Durability | Flush each line to disk with `fsync` before continuing. |
@@ -152,14 +157,14 @@ For a ledger still in use, a human runs `admin` under the run lock:
 flowchart TD
     Next{"Another line?"} -->|Yes| Line{"Line intact?"}
     Next -->|No| Remove["Remove file"]
-    Line -->|No| Human["Keep file and wait for human input"]
+    Line -->|No| Human["Keep file, report the line, and exit"]
     Line -->|Yes| Match{"Ledger state for call ID?"}
     Match -->|Open reservation| Settle["Settle with any required block"]
     Match -->|Equal settlement| Skip["Skip"]
     Match -->|No match| Human
     Settle --> Next
     Skip --> Next
-    Human --> Input["Human gives call ID and correct amount"]
+    Human --> Input["Human reruns with call ID and correct amount"]
     Input --> Fix["Settle open call or correct settled one"]
     Fix --> Next
 ```
