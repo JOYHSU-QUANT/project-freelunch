@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import NetworkBlockedError
+from tests.conftest import NetworkBlockedError, pin_coverage_file
 
 # 192.0.2.1 is reserved for documentation (RFC 5737), so it is never a real server.
 UNROUTABLE = "192.0.2.1"
@@ -114,3 +114,11 @@ def test_coverage_data_file_is_pinned_to_the_repo_root(pytestconfig: pytest.Conf
     data_file = Path(os.environ["COVERAGE_FILE"])
     assert data_file.is_absolute()
     assert data_file.parent == pytestconfig.rootpath
+
+
+def test_an_existing_coverage_data_file_setting_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COVERAGE_FILE", "elsewhere/.coverage")
+    pin_coverage_file(tmp_path)
+    assert os.environ["COVERAGE_FILE"] == str(tmp_path / ".coverage")

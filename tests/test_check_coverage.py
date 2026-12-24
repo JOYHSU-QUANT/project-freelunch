@@ -1,12 +1,13 @@
 """tools/check_coverage.py, which enforces 100% coverage in money modules."""
 
 import io
+import os
 from pathlib import Path
 
 import pytest
 from coverage import CoverageData
 
-from tools.check_coverage import check
+from tools.check_coverage import check, newer_sources
 
 LEDGER = "x = 1\nif x:\n    y = 2\n"
 
@@ -67,3 +68,43 @@ def test_a_file_without_data_fails_even_if_the_rest_is_covered(tmp_path: Path) -
     (package / "ledger" / "sub" / "rules.py").write_text("z = 3\n", encoding="utf-8")
     failures = _check(package, _record(tmp_path, package, [1, 2, 3]))
     assert failures == ["rules.py in ledger: no coverage data"]
+
+
+def test_a_pragma_in_a_string_is_not_a_pragma(tmp_path: Path) -> None:
+    package = _package(tmp_path, 'x = "# pragma: no cover"\n')
+    assert _check(package, _record(tmp_path, package, [1])) == []
+
+
+def _other_module(package: Path, source: str) -> None:
+    (package / "llm.py").write_text(source, encoding="utf-8")
+
+
+@pytest.mark.parametrize("pragma", ["# pragma: no cover", "# pragma: no branch -  "])
+def test_a_pragma_outside_money_modules_needs_a_reason(tmp_path: Path, pragma: str) -> None:
+    package = _package(tmp_path, LEDGER)
+    _other_module(package, f"x = 1\nif x:  {pragma}\n    y = 2\n")
+    failures = _check(package, _record(tmp_path, package, [1, 2, 3]))
+    assert failures == ["llm.py:2: pragma needs a reason"]
+
+
+def test_a_pragma_with_a_reason_passes_outside_money_modules(tmp_path: Path) -> None:
+    package = _package(tmp_path, LEDGER)
+    _other_module(package, "x = 1  # pragma: no cover - only on Windows\n")
+    assert _check(package, _record(tmp_path, package, [1, 2, 3])) == []
+
+
+def test_sources_changed_after_the_data_are_reported(tmp_path: Path) -> None:
+    data_file = tmp_path / ".coverage"
+    data_file.write_text("", encoding="utf-8")
+    old, new = tmp_path / "old.py", tmp_path / "new.py"
+    old.write_text("", encoding="utf-8")
+    new.write_text("", encoding="utf-8")
+    written = data_file.stat().st_mtime
+    os.utime(old, (written - 10, written - 10))
+    os.utime(new, (written + 10, written + 10))
+    assert newer_sources(data_file, [tmp_path]) == [new]
+
+
+def test_missing_data_has_no_newer_sources(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("", encoding="utf-8")
+    assert newer_sources(tmp_path / ".coverage", [tmp_path]) == []

@@ -154,3 +154,17 @@ def test_pre_commit_blocks_a_key_without_printing_it(repo: Path) -> None:
     assert code != 0
     assert "openrouter-api-key" in output
     assert key not in output
+
+
+def test_pre_commit_blocks_a_gitleaks_version_other_than_the_pinned_one(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    # Git runs the hook with its own sh, which finds a script by its shebang on every platform.
+    (fake / "gitleaks").write_text("#!/bin/sh\necho 0.0.1\n", encoding="utf-8", newline="\n")
+    (fake / "gitleaks").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake}{os.pathsep}{os.environ['PATH']}")
+    code, output = _commit(repo, "a.txt", "hi")
+    assert code != 0
+    assert "gitleaks 0.0.1 does not match the pinned" in output

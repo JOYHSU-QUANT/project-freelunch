@@ -38,7 +38,8 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Step permission | `agent` gets permission from `budget` before each step, including steps without a model call. |
 | Step and time limits | `budget` counts from zero for each run and refuses steps and calls past either limit. |
 | Remaining time | `budget` refuses a call whose full timeout does not fit in the remaining run time. |
-| Import test | Each PR that adds a module adds it to the import test. |
+| Import test | `tests/test_imports.py` finds every module in `src/freelunch/` and checks its imports against this table. |
+| New modules | A module missing from this table fails the import test. |
 
 ### Protected paths
 
@@ -52,7 +53,7 @@ A PR that changes any of these needs the project owner's decision before it is m
 | Schedule | The run schedule, wherever it lives |
 | Checks | Any file that configures or runs a check, including those below |
 | Check folders | `.github/`, `.githooks/`, `tools/` |
-| Check files | `pyproject.toml`, `uv.lock`, `tests/test_commit_gates.py`, `tests/test_guards.py`, `tests/test_check_coverage.py`, every `conftest.py`, and separate ruff, mypy, or pytest configuration |
+| Check files | `pyproject.toml`, `uv.lock`, `tests/test_commit_gates.py`, `tests/test_guards.py`, `tests/test_check_coverage.py`, `tests/test_coverage_config.py`, `tests/test_skips.py`, `tests/test_pinning.py`, `tests/test_imports.py`, every `conftest.py`, and separate ruff, mypy, or pytest configuration |
 | Git and secret scan | `.gitattributes`, `.gitignore`, `.gitleaks.toml`, `.gitleaksignore` |
 | Workflow | Any file that sets workflow rules, including all of `.claude/`, `CLAUDE.md`, and `docs/development-workflow.md` |
 | Rules | `docs/experiment-rules.md`, `docs/architecture.md`, `docs/ledger.md`, and `docs/testing.md` |
@@ -175,6 +176,8 @@ Refuse when money or permissions are uncertain.
 | Python packages | `uv.lock` pins exact versions with hashes. |
 | CI install | CI installs with `uv sync --locked`. |
 | Version bounds | Leave version bounds out of `dependencies` and `dependency-groups`, because `uv.lock` pins them. |
+| Pinning test | `tests/test_pinning.py` checks the action SHAs, the lock sources, the `uv_build` bounds, and the gitleaks version. |
+| Local gitleaks | The pre-commit hook refuses a gitleaks version other than the pinned one. |
 | Update PRs | Update dependencies only in a PR that changes nothing else. |
 | Listed changes | List every version change, including indirect packages that `uv.lock` changes. |
 | Release notes | Read each update's release notes. |

@@ -62,6 +62,9 @@ defines how to write and run tests.
 | Missing tool | A test may skip locally, but must fail in CI. |
 | Missing platform feature | A test may skip on a platform that lacks the feature, such as `socket.sendmsg` on Windows. |
 | Other skips | Not allowed. |
+| Expected failures | `xfail` counts as a skip, so it is not allowed. |
+| Skip check | `tests/conftest.py` fails the run on any skip these rules do not allow, using its list of allowed reasons. |
+| New allowed reason | Add it to that list in the same PR as the skip. |
 | Reporting | Run pytest with `-rs` and report every skipped test. |
 
 ## Coverage
@@ -77,10 +80,12 @@ defines how to write and run tests.
 | Empty code | The threshold passes trivially until `src/` has statements. |
 | Money modules | `tools/check_coverage.py` enforces 100% for each money module that exists. |
 | Unreachable code | `pyproject.toml` lists the code patterns excluded everywhere, such as `if TYPE_CHECKING:`. |
+| Pattern test | `tests/test_coverage_config.py` proves each pattern excludes only lines that start with it. |
 | Money module pragmas | No `pragma: no cover` or `pragma: no branch` in any spelling is allowed in `ledger`, `budget`, or `admin`. |
+| Pragma detection | `tools/check_coverage.py` reads pragmas only from comments, not from strings. |
 | Money module files | Every file in a money module must have coverage data, even if no test imports it. |
-| Fresh data | Run the coverage check right after `pytest --cov`, never on older data. |
-| Other pragmas | Each needs a reason on the same line. |
+| Fresh data | `tools/check_coverage.py` fails if any file in `src/` or `tests/` changed after the coverage data was written. |
+| Other pragmas | Each needs a reason after it in the same comment, e.g. `# pragma: no cover - Windows only`, which `tools/check_coverage.py` checks. |
 | Child processes | Coverage includes subprocesses and `multiprocessing` workers. |
 | Crash paths | A child ended with `os._exit` saves no coverage, so cover the same code in-process too. |
 
