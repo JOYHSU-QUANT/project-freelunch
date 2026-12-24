@@ -7,7 +7,16 @@ from pathlib import Path
 
 import pytest
 
-from tools.check_skips import HIDING, Skip, allowed, check, hiding_names, in_ci, main
+from tools.check_skips import (
+    HIDING,
+    Skip,
+    allowed,
+    check,
+    defined_tests,
+    hiding_names,
+    in_ci,
+    main,
+)
 
 PLATFORM = "Windows has no socket.sendmsg"
 MISSING_TOOL = "gitleaks is not installed"
@@ -142,19 +151,25 @@ def test_a_report_without_tests_fails(tmp_path: Path) -> None:
     assert check(results, "linux", ci=True) == ["results.xml holds no tests"]
 
 
-def _passing(tmp_path: Path, skipped: str = "") -> Path:
+def _passing(tmp_path: Path, skipped: str = "", name: str = "test_x") -> Path:
     results = tmp_path / "results.xml"
     results.write_text(
-        f"<testsuites><testsuite><testcase classname='t' name='x'>{skipped}</testcase>"
+        "<testsuites><testsuite>"
+        f"<testcase classname='tests.test_a' name='{name}'>{skipped}</testcase>"
         "</testsuite></testsuites>",
         encoding="utf-8",
     )
     return results
 
 
-def _main(tmp_path: Path, results: Path) -> int:
+def _main(tmp_path: Path, results: Path, source: str = "def test_x():\n    pass\n") -> int:
     tests = tmp_path / "tests"
     tests.mkdir(exist_ok=True)
+    code = tests / "test_a.py"
+    code.write_text(source, encoding="utf-8")
+    # Written before the report, as in a real run, so the report is fresh.
+    written = results.stat().st_mtime
+    os.utime(code, (written - 10, written - 10))
     return main(results, [tests], tests)
 
 
@@ -166,6 +181,19 @@ def test_main_rejects_a_report_older_than_the_code(tmp_path: Path) -> None:
     written = results.stat().st_mtime
     os.utime(source, (written + 10, written + 10))
     assert _main(tmp_path, results) == 1
+
+
+def test_main_rejects_a_test_missing_from_the_report(tmp_path: Path) -> None:
+    source = "def test_x():\n    pass\n\n\ndef test_hidden():\n    pass\n"
+    assert _main(tmp_path, _passing(tmp_path), source) == 1
+
+
+def test_main_rejects_a_report_naming_a_test_no_longer_in_the_code(tmp_path: Path) -> None:
+    assert _main(tmp_path, _passing(tmp_path, name="test_gone")) == 1
+
+
+def test_main_accepts_parameters_in_reported_names(tmp_path: Path) -> None:
+    assert _main(tmp_path, _passing(tmp_path, name="test_x[a-1]")) == 0
 
 
 def test_main_passes_a_fresh_clean_report(tmp_path: Path) -> None:
@@ -198,6 +226,17 @@ def test_main_rejects_a_test_that_uses_a_hiding_name(tmp_path: Path) -> None:
     assert _main(tmp_path, _passing(tmp_path)) == 1
 
 
+def test_the_hiding_names_are_those_docs_testing_lists() -> None:
+    assert HIDING == {
+        "xfail",
+        "collect_ignore",
+        "collect_ignore_glob",
+        "pytest_collection_modifyitems",
+        "pytest_ignore_collect",
+        "pytest_deselected",
+    }
+
+
 @pytest.mark.parametrize("name", sorted(HIDING))
 def test_each_hiding_name_in_code_is_reported(tmp_path: Path, name: str) -> None:
     (tmp_path / "tests" / "deep").mkdir(parents=True)
@@ -221,3 +260,50 @@ def test_an_unreadable_test_file_is_reported(tmp_path: Path) -> None:
     failures = hiding_names(tmp_path / "tests")
     assert len(failures) == 1
     assert failures[0].startswith("tests/test_a.py: cannot be read")
+
+
+def test_the_report_is_compared_with_the_defined_tests(tmp_path: Path) -> None:
+    results = tmp_path / "results.xml"
+    results.write_text(
+        "<testsuites><testsuite>"
+        "<testcase classname='tests.test_a' name='test_x[1]'/>"
+        "<testcase classname='tests.test_a' name='test_x[2]'/>"
+        "<testcase classname='tests.test_a' name='test_old'/>"
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    expected = {"tests.test_a.test_x", "tests.test_a.test_new"}
+    assert check(results, "linux", ci=True, expected=expected) == [
+        "tests.test_a.test_new: missing from results.xml",
+        "tests.test_a.test_old: in results.xml but not in the tests",
+    ]
+
+
+@pytest.mark.parametrize("element", ["<failure message='no'/>", "<error message='no'/>"])
+def test_a_failed_test_in_the_report_fails(tmp_path: Path, element: str) -> None:
+    assert check(_passing(tmp_path, element), "linux", ci=True) == ["tests.test_a.test_x: failed"]
+
+
+def test_defined_tests_are_named_as_junit_names_them(tmp_path: Path) -> None:
+    (tmp_path / "tests" / "deep").mkdir(parents=True)
+    (tmp_path / "tests" / "deep" / "test_a.py").write_text(
+        "def test_x():\n    pass\n\n\nasync def test_y():\n    pass\n\n\n"
+        "def helper():\n    pass\n\n\n"
+        "class TestGroup:\n    def test_z(self):\n        pass\n\n    def setup(self):\n"
+        "        pass\n\n\nclass Helper:\n    def test_no(self):\n        pass\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "tests" / "b_test.py").write_text("def test_b():\n    pass\n", encoding="utf-8")
+    (tmp_path / "tests" / "conftest.py").write_text("def test_c():\n    pass\n", encoding="utf-8")
+    assert defined_tests(tmp_path / "tests") == {
+        "tests.deep.test_a.test_x",
+        "tests.deep.test_a.test_y",
+        "tests.deep.test_a.TestGroup.test_z",
+        "tests.b_test.test_b",
+    }
+
+
+def test_a_real_run_matches_its_defined_tests(tmp_path: Path) -> None:
+    body = "@pytest.mark.parametrize('n', [1, 2])\ndef test_x(n: int) -> None:\n    pass\n"
+    results = _report(tmp_path, {"test_sample.py": body})
+    assert check(results, "linux", ci=True, expected={"test_sample.test_x"}) == []

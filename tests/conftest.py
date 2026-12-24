@@ -104,7 +104,7 @@ def pytest_configure(config: pytest.Config) -> None:
     pin_coverage_file(config.rootpath)
     remove_unwritten_reports(
         config.rootpath,
-        config.option.xmlpath,
+        getattr(config.option, "xmlpath", None),
         config.pluginmanager.has_plugin("_cov") and not config.option.no_cov,
     )
     # Installed here, not in a fixture, so collection and fixtures of every scope are guarded.

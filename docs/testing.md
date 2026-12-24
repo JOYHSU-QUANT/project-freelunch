@@ -65,9 +65,11 @@ defines how to write and run tests.
 | Expected failures | `xfail` counts as a skip, so it is not allowed, and `xfail_strict` fails an unexpected pass. |
 | Hidden tests | Code in `tests/` never uses `xfail`, `collect_ignore`, `collect_ignore_glob`, `pytest_collection_modifyitems`, `pytest_ignore_collect`, or `pytest_deselected`, which keep a test out of the report. The skip check fails on any of them. |
 | Collection skips | Skipping a whole module, e.g. with `pytest.importorskip`, is not allowed. |
-| Skip check | `tools/check_skips.py` reads pytest's junit report after the run and fails on any skip these rules do not allow, or on a report with no tests. |
+| Skip check | `tools/check_skips.py` reads pytest's junit report after the run and fails on any skip these rules do not allow, any failed test, or a report with no tests. |
+| Every test reported | The skip check also fails if a test function in `tests/` is missing from the report, or the report names one that no longer exists, so a hidden test or a partial run fails. |
 | Separate process | The check runs outside pytest, so a test cannot change the result it reads. |
-| Old reports | A pytest run deletes each report it will not rewrite, so the checks read only the last run's. Run the full command below before the checks; a subset run writes a partial report. |
+| Old reports | A pytest run deletes each report it will not rewrite, so the checks read only the last run's. |
+| Order | Run the commands below in order and stop at the first failure. The coverage check does not read the junit report, so it counts only after pytest and the skip check pass. |
 | Allowed reasons | Each allowed reason in `tools/check_skips.py` counts only under its condition, such as the platform. |
 | New allowed reason | Add it with its condition in the same PR as the skip. |
 | Reporting | Run pytest with `-rs` and report every skipped test. |

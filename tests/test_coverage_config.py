@@ -47,7 +47,7 @@ x=1
 
 @typing_overload
 def m() -> None:
-    pass
+    typingXassert_never(1)
 """
 
 
@@ -88,6 +88,7 @@ def test_a_pattern_excludes_its_line(tmp_path: Path, text: str) -> None:
         "    assert_never_x(1)",
         "x=1",
         "@typing_overload",
+        "    typingXassert_never(1)",
     ],
 )
 def test_a_line_that_only_resembles_a_pattern_is_kept(tmp_path: Path, text: str) -> None:

@@ -5,6 +5,7 @@ Run it from the repo root as `python -m tools.check_skips` after
 `pytest --junitxml=.pytest-results.xml`.
 """
 
+import ast
 import os
 import sys
 import tokenize
@@ -68,7 +69,41 @@ def read_skips(cases: list[ElementTree.Element]) -> list[Skip]:
     return skips
 
 
-def check(results: Path, platform: str, ci: bool) -> list[str]:
+def defined_tests(tests: Path) -> set[str]:
+    """Each test function in the test files, named as the junit report names it."""
+    found = set()
+    for path in sorted([*tests.rglob("test_*.py"), *tests.rglob("*_test.py")]):
+        module = ".".join(path.relative_to(tests.parent).with_suffix("").parts)
+        for node in ast.parse(path.read_bytes()).body:
+            if _is_test(node, "test"):
+                found.add(f"{module}.{node.name}")  # type: ignore[attr-defined]
+            elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+                found |= {
+                    f"{module}.{node.name}.{item.name}"  # type: ignore[attr-defined]
+                    for item in node.body
+                    if _is_test(item, "test")
+                }
+    return found
+
+
+def _is_test(node: ast.stmt, prefix: str) -> bool:
+    return isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith(
+        prefix
+    )
+
+
+def _reported(cases: list[ElementTree.Element]) -> set[str]:
+    """Each test function in the report, with the parameters dropped from its name."""
+    return {
+        ".".join(
+            part for part in (case.get("classname"), (case.get("name") or "").split("[")[0]) if part
+        )
+        for case in cases
+    }
+
+
+def check(results: Path, platform: str, ci: bool, expected: set[str] | None = None) -> list[str]:
+    """Disallowed skips and failed tests, and, given `expected`, tests the report lacks."""
     if not results.is_file():
         return [f"{results.name} is missing; run pytest with --junitxml={results.name}"]
     try:
@@ -77,11 +112,24 @@ def check(results: Path, platform: str, ci: bool) -> list[str]:
         return [f"{results.name} cannot be read: {error}"]
     if not cases:
         return [f"{results.name} holds no tests"]
-    return [
+    failures = [
         f"{skip.test}: {skip.kind} not allowed by docs/testing.md: {skip.reason}"
         for skip in read_skips(cases)
         if not allowed(skip, platform, ci)
     ]
+    failures += [
+        f"{case.get('classname')}.{case.get('name')}: failed"
+        for case in cases
+        if case.find("failure") is not None or case.find("error") is not None
+    ]
+    if expected is not None:
+        reported = _reported(cases)
+        failures += [f"{test}: missing from {results.name}" for test in sorted(expected - reported)]
+        failures += [
+            f"{test}: in {results.name} but not in the tests"
+            for test in sorted(reported - expected)
+        ]
+    return failures
 
 
 def hiding_names(tests: Path) -> list[str]:
@@ -102,9 +150,9 @@ def hiding_names(tests: Path) -> list[str]:
 
 
 def main(results: Path = RESULTS, watched: list[Path] = WATCHED, tests: Path = TESTS) -> int:
-    failures = stale_messages(results, watched) or (
-        hiding_names(tests) + check(results, sys.platform, in_ci())
-    )
+    failures = stale_messages(results, watched) or hiding_names(tests)
+    if not failures:
+        failures = check(results, sys.platform, in_ci(), defined_tests(tests))
     for failure in failures:
         print(failure, file=sys.stderr)
     return 1 if failures else 0
