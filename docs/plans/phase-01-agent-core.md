@@ -104,7 +104,7 @@ flowchart LR
 | 1b | Schema mismatch | A second metadata row or a changed, missing, or extra schema entry makes the ledger unreadable. |
 | 1b | Version test | A test fails when the expected schema changes without a new version. |
 | 1b | Real-provider mismatch | The test uses a stand-in configuration marked as a real provider and calls no real API. |
-| 1b | Other ledger rules | Invalid file names, backward time, invalid corrections, and missing reasons are rejected. |
+| 1b | Other ledger rules | Invalid file names, backward time, invalid corrections, and missing reasons are rejected; a zero correction that names a line is valid. |
 | 1c | Existing files | Create refuses when a ledger, companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
 | 1c | Controls | A block can be recorded while stopped. |
 | 1c | Interrupted creation | Opening the ledger under its final name is refused, and repeating the command succeeds despite leftover temporary files. |
@@ -127,7 +127,8 @@ flowchart LR
 | 3 | Crash recovery | Open reservations settle at their reserved amounts. |
 | 3 | Repair | Unrecorded costs are settled after a failed settlement. |
 | 3 | Repair reruns | Damaged and unmatched lines are handled by line number, a handled line is skipped on a later run, an identical line elsewhere in the file is not, and a duplicate line closes with a zero correction. |
-| 3 | Install check | A companion file at a final name refuses the install, before or after the move. |
+| 3 | Install check | A companion file at a final name refuses the install before the move, and after the move blocks opening spend until replace runs again. Create in 1c runs the same check. |
+| 3 | Archive order | An interrupted or failed archive leaves no ledger at the final name. |
 | 3 | Human entries | Other costs, income, refunds, credit purchases, and corrections are recorded in the right months. |
 | 3 | Test/live mark | Replacing or restoring cannot change it. |
 | 3 | Replacement | An existing unrecorded-cost file is archived with the old ledger. |
