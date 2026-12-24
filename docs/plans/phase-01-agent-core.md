@@ -104,7 +104,7 @@ flowchart LR
 | 1b | Schema mismatch | A second metadata row or a changed, missing, or extra schema entry makes the ledger unreadable. |
 | 1b | Version test | A test fails when the expected schema changes without a new version. |
 | 1b | Real-provider mismatch | The test uses a stand-in configuration marked as a real provider and calls no real API. |
-| 1b | Journal mode | Every connection reports `delete` as its journal mode, and a read-only open leaves no new file beside the ledger. |
+| 1b | Journal mode | Every connection reports `delete` as its journal mode, a read-only open leaves no new file beside the ledger, and a read-only open after an interrupted write reports the ledger unreadable. |
 | 1b | Other ledger rules | Invalid file names, backward time, invalid corrections, and missing reasons are rejected; a zero correction that names a line is valid. |
 | 1c | Existing files | Create refuses when a ledger, companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
 | 1c | Controls | A block can be recorded while stopped. |
@@ -131,6 +131,7 @@ flowchart LR
 | 3 | Repair reruns | Damaged and unmatched lines are handled by line number, a handled line is skipped on a later run, an identical line elsewhere in the file is not, and on a human rerun a damaged or unmatched line whose call is already settled correctly closes with a zero correction. |
 | 3 | Install check | A companion file at a final name refuses a replace or restore before the move. |
 | 3 | Archive order | An interrupted or failed archive leaves no ledger at the final name. |
+| 3 | Archived journal | An archived ledger whose journal was archived beside it or separated from it is unreadable, needs a stated mark, and is refused as a restore source. |
 | 3 | Human entries | Other costs, income, refunds, credit purchases, and corrections are recorded in the right months. |
 | 3 | Test/live mark | Replacing or restoring cannot change it. |
 | 3 | Replacement | An existing unrecorded-cost file is archived with the old ledger. |

@@ -47,7 +47,7 @@ for modules, model calls, and errors.
 | Admin lock | Every `admin` write, stop included, takes `<name>.db.admin-lock` without waiting, so only one `admin` command writes at a time. A run never takes it, so stop works while the agent runs. |
 | When to lock | Create, replace, and restore hold it for the whole command. Stop takes it at once. Every other write takes the admin lock, then any run lock it needs, only after the human types `yes`, reads the state again, and releases both after the write, so a command waiting at its prompt never blocks stop. |
 | Lock order | `admin` takes the admin lock first, then any run lock it needs, and releases both on any refusal. |
-| Before locking | A command that uses an existing ledger (stop, resume, block, lift, repair, opening spend, and every show) checks that it exists, showing the resolved path, before it creates any lock file. Replace and restore show the resolved path and require only that `data/` exists, so they still recover a lost ledger or an interrupted archive. |
+| Before locking | Every command except create, replace, and restore, such as stop, a correction, or a show, checks that it exists, showing the resolved path, before it creates any lock file. Replace and restore show the resolved path and require only that `data/` exists, so they still recover a lost ledger or an interrupted archive. |
 | Reading only | A command that only shows opens the ledger read-only and creates no file. |
 
 ## Storage rules
@@ -76,6 +76,7 @@ for modules, model calls, and errors.
 | Install check | Immediately before moving the prepared ledger to its final name, require that no SQLite companion file exists at a final name, and refuse the attempt otherwise. The run and admin locks keep every other writer out, so a companion file there can only come from an earlier crash. |
 | Clock in tests | A test that repeats an attempt advances the controlled clock, so each attempt gets new names. |
 | Unreadable | A missing file, table, trigger, first entry, test/live mark, or schema version makes the ledger unreadable and never means zero spending. |
+| Hot journal | A read-only open cannot roll back an interrupted write, so a show reports the ledger as unreadable after an interrupted write and points the human to a write command, which rolls it back. |
 | Time format | Use timezone-aware datetimes and one UTC ISO 8601 text format with microseconds. |
 | Write time | Read each entry's write time inside the transaction and reject a time earlier than the latest entry. |
 | Metadata row | Store the test/live mark and an integer schema version in one metadata row written at creation. |
@@ -118,7 +119,8 @@ flowchart TD
 | Test/live mark | Replacing or restoring keeps the old or archived ledger's mark. |
 | Live after test | Create the live ledger under a new name, because a ledger name keeps its mark. |
 | Unreadable old mark | A human must state the mark explicitly. |
-| Archive | Include the old ledger, its SQLite companion files, and its unrecorded-cost file, moved in that order. A readable old ledger is first opened for writing, which rolls back any interrupted write, and closed, so no journal is left beside it. The ledger goes first, so a failed or interrupted move leaves no ledger at the final name, which prevents a run. |
+| Archived ledgers | Open an archived ledger only read-only. It counts as unreadable when a journal is archived beside it or when any archived journal for the name has no archived ledger with the same timestamp, so the human states the mark and restore refuses it as a source. |
+| Archive | Include the old ledger, its SQLite companion files, and its unrecorded-cost file, moved in that order. A readable old ledger is first opened for writing and read, which rolls back any interrupted write, and closed, so no journal is left beside it. The ledger goes first, so a failed or interrupted move leaves no ledger at the final name, which prevents a run. |
 | Names | Git must ignore the temporary and archive names. |
 | Unique names | Every attempt uses new temporary and archive names. |
 | Leftover temporary file | Leave it in place and never reuse it. |
