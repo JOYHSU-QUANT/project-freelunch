@@ -68,7 +68,7 @@ defines how to write and run tests.
 | Skip check | `tools/check_skips.py` reads pytest's junit report after the run and fails on any skip these rules do not allow, any failed test, or a report with no tests. |
 | Every test reported | The skip check also fails if a test function in `tests/` is missing from the report, or the report names one that no longer exists, so a hidden test or a partial run fails. |
 | Test definitions | Define each test with `def` at module level or directly in a `Test*` class, never by assignment, import, inheritance, nesting, or inside an `if`, so the check finds it. |
-| pytest options | `tests/test_skips.py` pins the pytest settings and CI's pytest command, so no option can select or ignore tests. |
+| pytest options | `tests/test_skips.py` pins the pytest settings and CI's pytest command, and rejects `pytest.ini`, `.pytest.ini`, `tox.ini`, `setup.cfg`, a root `conftest.py`, and `PYTEST_` variables in workflows, so no option can select or ignore tests. |
 | Separate process | The check runs outside pytest, so a test cannot change the result it reads. |
 | Old reports | A pytest run deletes each report it will not rewrite, so the checks read only the last run's. |
 | Order | Run the commands below in order and stop at the first failure. The coverage check does not read the junit report, so it counts only after pytest and the skip check pass. |

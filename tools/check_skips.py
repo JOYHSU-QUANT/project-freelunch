@@ -131,7 +131,7 @@ def check(results: Path, platform: str, ci: bool, expected: set[str] | None = No
     ]
     for case in cases:
         for element in [*case.findall("failure"), *case.findall("error")]:
-            message = (element.get("message") or element.tag).splitlines()[0]
+            message = ((element.get("message") or "").strip() or element.tag).splitlines()[0]
             failures.append(f"{_name(case)}: {element.tag}: {message}")
     if expected is not None:
         reported = _reported(cases)

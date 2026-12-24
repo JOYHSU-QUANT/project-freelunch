@@ -21,6 +21,7 @@ from tools.check_skips import (
 
 ROOT = Path(__file__).resolve().parent.parent
 PLATFORM = "Windows has no socket.sendmsg"
+OTHER_CONFIGS = ("pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg", "conftest.py")
 MISSING_TOOL = "gitleaks is not installed"
 
 
@@ -293,6 +294,8 @@ def test_the_report_is_compared_with_the_defined_tests(tmp_path: Path) -> None:
         ("<failure message='assert 1 == 2&#10;more'/>", "failure: assert 1 == 2"),
         ("<error message='fixture broke'/>", "error: fixture broke"),
         ("<failure/>", "failure: failure"),
+        ("<failure message='&#10;  '/>", "failure: failure"),
+        ("<failure message='&#10;why'/>", "failure: why"),
     ],
 )
 def test_a_failed_test_in_the_report_fails(tmp_path: Path, element: str, expected: str) -> None:
@@ -341,14 +344,50 @@ def test_pytest_is_configured_to_run_every_test() -> None:
     options = pyproject["tool"]["pytest"]["ini_options"]
     assert set(options) == {"testpaths", "pythonpath", "addopts", "xfail_strict"}
     assert options["testpaths"] == ["tests"]
+    assert options["pythonpath"] == ["src"]
     assert options["addopts"].split() == ["--strict-markers"]
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     lines = [line for line in workflow.splitlines() if " pytest " in line]
     runs = [line.split(" pytest ", 1)[1].split() for line in lines]
     assert runs == [["-q", "-rs", "--cov", "--junitxml=.pytest-results.xml"]]
+    # pytest reads these before pyproject.toml, and the variables add options of their own.
+    assert [name for name in OTHER_CONFIGS if (ROOT / name).exists()] == []
+    workflows = [path.read_text(encoding="utf-8") for path in (ROOT / ".github").rglob("*.y*ml")]
+    assert [text for text in workflows if "PYTEST_" in text] == []
 
 
 def test_an_empty_expected_set_still_compares(tmp_path: Path) -> None:
     assert check(_passing(tmp_path), "linux", ci=True, expected=set()) == [
         "tests.test_a.test_x: in results.xml but not in the tests"
     ]
+
+
+def test_exactly_ten_missing_tests_are_listed_without_a_count(tmp_path: Path) -> None:
+    expected = {f"tests.test_a.test_{n:02}" for n in range(10)} | {"tests.test_a.test_x"}
+    failures = check(_passing(tmp_path), "linux", ci=True, expected=expected)
+    assert failures == [f"tests.test_a.test_{n:02}: missing from results.xml" for n in range(10)]
+
+
+def test_extra_tests_are_listed_in_order(tmp_path: Path) -> None:
+    results = tmp_path / "results.xml"
+    results.write_text(
+        "<testsuites><testsuite>"
+        "<testcase classname='tests.test_a' name='test_z'/>"
+        "<testcase classname='tests.test_a' name='test_b'/>"
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    assert check(results, "linux", ci=True, expected=set()) == [
+        "tests.test_a.test_b: in results.xml but not in the tests",
+        "tests.test_a.test_z: in results.xml but not in the tests",
+    ]
+
+
+def test_a_case_without_a_classname_is_named_by_its_name(tmp_path: Path) -> None:
+    results = tmp_path / "results.xml"
+    results.write_text(
+        "<testsuites><testsuite><testcase name='tests.test_a'>"
+        "<error message='collection failed'/></testcase></testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    assert check(results, "linux", ci=True) == ["tests.test_a: error: collection failed"]
