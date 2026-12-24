@@ -45,9 +45,9 @@ for modules, model calls, and errors.
 | Overrun block | Record the call ID, reservation, and actual cost with the reason. |
 | Run lock | Resume and lift require it, but stop never does. |
 | Admin lock | Every `admin` write, stop included, takes `<name>.db.admin-lock` without waiting, so only one `admin` command writes at a time. A run never takes it, so stop works while the agent runs. |
-| When to lock | Create, replace, and restore hold it for the whole command. Every other write takes it only after the human types `yes`, reads the state again, and releases it after the write, so a command waiting at its prompt never blocks stop. |
+| When to lock | Create, replace, and restore hold it for the whole command. Stop takes it at once. Every other write takes the admin lock, then any run lock it needs, only after the human types `yes`, reads the state again, and releases both after the write, so a command waiting at its prompt never blocks stop. |
 | Lock order | `admin` takes the admin lock first, then any run lock it needs, and releases both on any refusal. |
-| Before locking | Except for create, `admin` checks that the ledger exists, showing the resolved path, before it creates any lock file. |
+| Before locking | A command that uses an existing ledger (stop, resume, block, lift, repair, opening spend, and every show) checks that it exists, showing the resolved path, before it creates any lock file. Replace and restore show the resolved path and require only that `data/` exists, so they still recover a lost ledger or an interrupted archive. |
 | Reading only | A command that only shows opens the ledger read-only and creates no file. |
 
 ## Storage rules
@@ -63,10 +63,11 @@ for modules, model calls, and errors.
 | File name | Require a `.db` suffix, covered by git ignore and pre-commit. |
 | Location | Keep ledgers in `data/` under the working directory, so humans run `admin` from the repo root, where git ignores the folder. Only `admin` create makes the folder. |
 | Ledger names | 1 to 64 lowercase letters, digits, `_`, and `-`, starting with a letter or digit, and never a Windows device name: `con`, `prn`, `aux`, `nul`, `com0` to `com9`, or `lpt0` to `lpt9`. So one ledger's name never matches another's temporary or archive name. |
+| Journal mode | Every connection uses SQLite's rollback journal (`journal_mode=DELETE`), never WAL, so a read-only open creates no file and the only companion file is `<name>.db-journal`, left only by an interrupted write. |
 | Final names | The ledger `<name>.db`, its SQLite companion files, its unrecorded-cost file `<name>.db.unrecorded`, its run lock `<name>.db.lock`, and its admin lock `<name>.db.admin-lock`. |
 | Name timestamps | `YYYYMMDDTHHMMSSffffffZ` in UTC from the injected clock, e.g. `20261224T031500123456Z`, because Windows forbids `:` in file names. One attempt uses one timestamp for every file it names. |
 | Temporary name | `<name>.db.tmp-<timestamp>`, plus SQLite's own companion suffixes. |
-| Archive names | `<name>.db.archive-<timestamp>` followed by the archived file's suffix after `<name>.db`, e.g. `x.db.archive-<timestamp>`, `x.db.archive-<timestamp>-wal`, and `x.db.archive-<timestamp>.unrecorded`. Lock files are never archived. |
+| Archive names | `<name>.db.archive-<timestamp>` followed by the archived file's suffix after `<name>.db`, e.g. `x.db.archive-<timestamp>`, `x.db.archive-<timestamp>-journal`, and `x.db.archive-<timestamp>.unrecorded`. Lock files are never archived. |
 | No overwrite | Create temporary files exclusively. Move a file only under the run lock, after checking that the target is absent, with one atomic `os.rename`; only `admin` creates these names, and only under the lock. A collision refuses the attempt; never add a counter. |
 | Startup names | Startup checks only the exact final paths of the ledger and its unrecorded-cost file. |
 | Create names | Create refuses on the files listed under [create or restore](#create-or-restore), lists leftover temporary files and continues, and never counts a lock file. |
@@ -117,7 +118,7 @@ flowchart TD
 | Test/live mark | Replacing or restoring keeps the old or archived ledger's mark. |
 | Live after test | Create the live ledger under a new name, because a ledger name keeps its mark. |
 | Unreadable old mark | A human must state the mark explicitly. |
-| Archive | Include the old ledger, its SQLite companion files, and its unrecorded-cost file, moved in that order. A readable old ledger is first checkpointed and closed, so no committed entry stays only in a companion file. The ledger goes first, so a failed or interrupted move leaves no ledger at the final name, which prevents a run. |
+| Archive | Include the old ledger, its SQLite companion files, and its unrecorded-cost file, moved in that order. A readable old ledger is first opened for writing, which rolls back any interrupted write, and closed, so no journal is left beside it. The ledger goes first, so a failed or interrupted move leaves no ledger at the final name, which prevents a run. |
 | Names | Git must ignore the temporary and archive names. |
 | Unique names | Every attempt uses new temporary and archive names. |
 | Leftover temporary file | Leave it in place and never reuse it. |
@@ -128,7 +129,7 @@ flowchart TD
 |---|---|
 | Preconditions | Take the run lock again and require an active stop. |
 | Archived costs | Show every archived unrecorded-cost file, grouped by reservation month. |
-| Orphaned companions | Show every archived companion file that has no archived ledger with the same timestamp, such as the `-wal` of an unreadable ledger whose archive was interrupted. |
+| Orphaned companions | Show every archived companion file that has no archived ledger with the same timestamp, such as the `-journal` of an unreadable ledger whose archive was interrupted. |
 | Damaged lines | Show each with its file and line number and exit. The human reruns with the call period and amount for each line, named by file and line number. |
 | Date | Show the UTC date for confirmation and refuse the entry if the day changes afterward. |
 | Totals | After the stop, a human reads and enters the provider totals for the current UTC month and day. |

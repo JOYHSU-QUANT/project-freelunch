@@ -104,6 +104,7 @@ flowchart LR
 | 1b | Schema mismatch | A second metadata row or a changed, missing, or extra schema entry makes the ledger unreadable. |
 | 1b | Version test | A test fails when the expected schema changes without a new version. |
 | 1b | Real-provider mismatch | The test uses a stand-in configuration marked as a real provider and calls no real API. |
+| 1b | Journal mode | Every connection reports `delete` as its journal mode, and a read-only open leaves no new file beside the ledger. |
 | 1b | Other ledger rules | Invalid file names, backward time, invalid corrections, and missing reasons are rejected; a zero correction that names a line is valid. |
 | 1c | Existing files | Create refuses when a ledger, companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
 | 1c | Controls | A block can be recorded while stopped. |
