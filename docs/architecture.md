@@ -40,6 +40,8 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Remaining time | `budget` refuses a call whose full timeout does not fit in the remaining run time. |
 | Import test | `tests/test_imports.py` finds every module in `src/freelunch/` and checks its imports against this table. |
 | New modules | A module missing from this table fails the import test. |
+| Dynamic imports | Code in `src/freelunch/` never uses `importlib`, `__import__`, or a bare `import freelunch`. |
+| Package root | `src/freelunch/__init__.py` imports no project module. |
 
 ### Protected paths
 
@@ -53,7 +55,7 @@ A PR that changes any of these needs the project owner's decision before it is m
 | Schedule | The run schedule, wherever it lives |
 | Checks | Any file that configures or runs a check, including those below |
 | Check folders | `.github/`, `.githooks/`, `tools/` |
-| Check files | `pyproject.toml`, `uv.lock`, `tests/test_commit_gates.py`, `tests/test_guards.py`, `tests/test_check_coverage.py`, `tests/test_coverage_config.py`, `tests/test_skips.py`, `tests/test_pinning.py`, `tests/test_imports.py`, every `conftest.py`, and separate ruff, mypy, or pytest configuration |
+| Check files | `pyproject.toml`, `uv.lock`, `tests/test_commit_gates.py`, `tests/test_guards.py`, `tests/test_check_coverage.py`, `tests/test_coverage_config.py`, `tests/test_skips.py`, `tests/test_pinning.py`, `tests/test_imports.py`, `tests/test_freshness.py`, every `conftest.py`, and separate ruff, mypy, or pytest configuration |
 | Git and secret scan | `.gitattributes`, `.gitignore`, `.gitleaks.toml`, `.gitleaksignore` |
 | Workflow | Any file that sets workflow rules, including all of `.claude/`, `CLAUDE.md`, and `docs/development-workflow.md` |
 | Rules | `docs/experiment-rules.md`, `docs/architecture.md`, `docs/ledger.md`, and `docs/testing.md` |
@@ -193,6 +195,7 @@ uv sync --locked
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy
-uv run pytest -q -rs --cov
-uv run python tools/check_coverage.py
+uv run pytest -q -rs --cov --junitxml=.pytest-results.xml
+uv run python -m tools.check_skips
+uv run python -m tools.check_coverage
 ```

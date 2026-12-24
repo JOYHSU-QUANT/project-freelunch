@@ -62,9 +62,12 @@ defines how to write and run tests.
 | Missing tool | A test may skip locally, but must fail in CI. |
 | Missing platform feature | A test may skip on a platform that lacks the feature, such as `socket.sendmsg` on Windows. |
 | Other skips | Not allowed. |
-| Expected failures | `xfail` counts as a skip, so it is not allowed. |
-| Skip check | `tests/conftest.py` fails the run on any skip these rules do not allow, using its list of allowed reasons. |
-| New allowed reason | Add it to that list in the same PR as the skip. |
+| Expected failures | `xfail` counts as a skip, so it is not allowed, and `xfail_strict` fails an unexpected pass. |
+| Collection skips | Skipping a whole module, e.g. with `pytest.importorskip`, is not allowed. |
+| Skip check | `tools/check_skips.py` reads pytest's junit report after the run and fails on any skip these rules do not allow. |
+| Separate process | The check runs outside pytest, so no test can change what it checks. |
+| Allowed reasons | Each allowed reason in `tools/check_skips.py` counts only under its condition, such as the platform. |
+| New allowed reason | Add it with its condition in the same PR as the skip. |
 | Reporting | Run pytest with `-rs` and report every skipped test. |
 
 ## Coverage
@@ -82,16 +85,18 @@ defines how to write and run tests.
 | Unreachable code | `pyproject.toml` lists the code patterns excluded everywhere, such as `if TYPE_CHECKING:`. |
 | Pattern test | `tests/test_coverage_config.py` proves each pattern excludes only lines that start with it. |
 | Money module pragmas | No `pragma: no cover` or `pragma: no branch` in any spelling is allowed in `ledger`, `budget`, or `admin`. |
-| Pragma detection | `tools/check_coverage.py` reads pragmas only from comments, not from strings. |
+| Money pragma check | `tools/check_coverage.py` searches the whole text of each money module file, strings included, as coverage does. |
+| Other pragma check | Outside money modules, it reads pragmas from comments only. |
 | Money module files | Every file in a money module must have coverage data, even if no test imports it. |
-| Fresh data | `tools/check_coverage.py` fails if any file in `src/` or `tests/` changed after the coverage data was written. |
-| Other pragmas | Each needs a reason after it in the same comment, e.g. `# pragma: no cover - Windows only`, which `tools/check_coverage.py` checks. |
+| Fresh data | Both checks fail if a file in `src/`, `tests/`, or `tools/`, or `pyproject.toml`, changed after their report was written. |
+| Other pragmas | Each needs a worded reason after it in the same comment, e.g. `# pragma: no cover - Windows only`. |
 | Child processes | Coverage includes subprocesses and `multiprocessing` workers. |
 | Crash paths | A child ended with `os._exit` saves no coverage, so cover the same code in-process too. |
 
-Run both from the repo root, because coverage finds its configuration and data there.
+Run them from the repo root, because coverage and the checks find their configuration and data there.
 
 ```bash
-uv run pytest -q -rs --cov
-uv run python tools/check_coverage.py
+uv run pytest -q -rs --cov --junitxml=.pytest-results.xml
+uv run python -m tools.check_skips
+uv run python -m tools.check_coverage
 ```

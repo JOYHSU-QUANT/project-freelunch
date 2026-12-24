@@ -9,9 +9,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 PYPI = "https://pypi.org/simple"
-USES = re.compile(r"^\s*(?:-\s*)?uses:\s*(\S+)(.*)$", re.MULTILINE)
+# Any `uses:` key, also in a flow mapping or quoted, so no form escapes the check.
+USES = re.compile(r"""(?:^|[\s{,])["']?uses["']?\s*:\s*["']?([^\s"',}]+)["']?(.*)$""", re.MULTILINE)
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
-UV_VERSION = re.compile(r"setup-uv@\S+.*?\n(?:\s+.*\n)*?\s+version:\s*\"([0-9.]+)\"")
 GITLEAKS_VERSION = re.compile(r'GITLEAKS_VERSION:\s*"([0-9.]+)"')
 UV_BUILD = re.compile(r"^uv_build>=([0-9.]+),<([0-9.]+)$")
 
@@ -34,6 +34,28 @@ def foreign_sources(lock: dict[str, Any]) -> list[str]:
     ]
 
 
+def setup_uv_versions(workflow: str) -> list[str | None]:
+    """The `version` input of each setup-uv step, read only within that step."""
+    versions: list[str | None] = []
+    lines = workflow.splitlines()
+    for index, line in enumerate(lines):
+        if "astral-sh/setup-uv@" not in line:
+            continue
+        step_indent = len(line) - len(line.lstrip(" -"))
+        found = None
+        for following in lines[index + 1 :]:
+            stripped = following.strip()
+            if stripped and (
+                stripped.startswith("-") or len(following) - len(following.lstrip()) < step_indent
+            ):
+                break
+            match = re.fullmatch(r'version:\s*"([0-9.]+)"', stripped)
+            if match:
+                found = match.group(1)
+        versions.append(found)
+    return versions
+
+
 def _version(text: str) -> tuple[int, ...]:
     return tuple(int(part) for part in text.split("."))
 
@@ -49,7 +71,12 @@ def build_backend_allows(requires: list[str], uv_version: str) -> bool:
 
 
 def _workflow_files() -> list[Path]:
-    return sorted((ROOT / ".github").rglob("*.yml"))
+    """Every YAML file GitHub may run: workflows and actions, under either extension."""
+    return sorted(
+        path
+        for pattern in ("*.yml", "*.yaml")
+        for path in [*(ROOT / ".github").rglob(pattern), *ROOT.glob(f"action{pattern[1:]}")]
+    )
 
 
 def test_every_action_is_pinned_to_a_commit() -> None:
@@ -63,17 +90,25 @@ def test_every_locked_package_comes_from_pypi() -> None:
     assert foreign_sources(lock) == []
 
 
-def test_the_build_backend_matches_the_ci_uv_version() -> None:
-    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    uv_version = UV_VERSION.search(ci)
-    assert uv_version, "ci.yml does not pin a uv version for setup-uv"
+def test_the_build_backend_matches_every_ci_uv_version() -> None:
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert build_backend_allows(pyproject["build-system"]["requires"], uv_version.group(1))
+    requires = pyproject["build-system"]["requires"]
+    versions = [
+        version
+        for path in _workflow_files()
+        for version in setup_uv_versions(path.read_text(encoding="utf-8"))
+    ]
+    assert versions, "no workflow sets up uv"
+    for version in versions:
+        assert version, "a setup-uv step does not pin its uv version"
+        assert build_backend_allows(requires, version), version
 
 
 def test_both_gitleaks_installs_pin_one_version() -> None:
     action = ROOT / ".github" / "actions" / "install-gitleaks" / "action.yml"
-    assert len(set(GITLEAKS_VERSION.findall(action.read_text(encoding="utf-8")))) == 1
+    pins = GITLEAKS_VERSION.findall(action.read_text(encoding="utf-8"))
+    assert len(pins) == 2  # one install for Linux, one for Windows
+    assert len(set(pins)) == 1
 
 
 @pytest.mark.parametrize(
@@ -83,6 +118,10 @@ def test_both_gitleaks_installs_pin_one_version() -> None:
         "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
         "      - uses: actions/checkout@11d5960a # v4.4.0",
         "        uses: owner/repo/path@main # v1",
+        "      - {uses: actions/checkout@v4}",
+        '      - "uses": actions/checkout@v4',
+        "      - uses: 'actions/checkout@v4'",
+        "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # pinned",
     ],
 )
 def test_an_unpinned_action_is_reported(line: str) -> None:
@@ -125,3 +164,19 @@ def test_a_package_from_another_index_is_reported() -> None:
 )
 def test_the_build_backend_check(requires: list[str], uv_version: str, allowed: bool) -> None:
     assert build_backend_allows(requires, uv_version) is allowed
+
+
+def test_setup_uv_versions_are_read_within_their_step() -> None:
+    workflow = (
+        "    steps:\n"
+        "      - uses: astral-sh/setup-uv@abc\n"
+        "        with:\n"
+        '          python-version: "3.12"\n'
+        "      - uses: other/tool@abc\n"
+        "        with:\n"
+        '          version: "9.9.9"\n'
+        "      - uses: astral-sh/setup-uv@abc\n"
+        "        with:\n"
+        '          version: "0.11.18"\n'
+    )
+    assert setup_uv_versions(workflow) == [None, "0.11.18"]

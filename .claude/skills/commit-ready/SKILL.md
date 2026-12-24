@@ -67,8 +67,9 @@ tell the user.
 
 ### 6. Tests
 
-`uv run pytest -q -rs --cov`, then `uv run python tools/check_coverage.py`, as in CI. If
-anything fails, including a coverage threshold, paste the output and **stop**. List every
+`uv run pytest -q -rs --cov --junitxml=.pytest-results.xml`, then
+`uv run python -m tools.check_skips` and `uv run python -m tools.check_coverage`, as in CI.
+If anything fails, including a coverage threshold or a skip check, paste the output and **stop**. List every
 skipped test in the report. If the project has no
 tests yet, say "no tests to run"; do not report it as a pass.
 

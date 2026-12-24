@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import coverage
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -34,6 +35,11 @@ a = "if TYPE_CHECKING:"
 b = "@overload"
 c = "assert_never("
 d = 1  # ...
+
+
+@overloaded
+def k() -> None:
+    assert_never_x(1)
 """
 
 
@@ -48,25 +54,31 @@ def _line(text: str) -> int:
     return SOURCE.splitlines().index(text) + 1
 
 
-def test_patterns_exclude_the_intended_lines(tmp_path: Path) -> None:
-    excluded = _excluded(tmp_path)
-    for text in [
+@pytest.mark.parametrize(
+    "text",
+    [
         "if TYPE_CHECKING:",
         "    import os",
         "@overload",
         "@typing.overload",
         "    ...",
         "    typing.assert_never(x)",
-    ]:
-        assert _line(text) in excluded, text
+    ],
+)
+def test_a_pattern_excludes_its_line(tmp_path: Path, text: str) -> None:
+    assert _line(text) in _excluded(tmp_path)
 
 
-def test_patterns_keep_lines_that_only_mention_them(tmp_path: Path) -> None:
-    excluded = _excluded(tmp_path)
-    for text in [
+@pytest.mark.parametrize(
+    "text",
+    [
         'a = "if TYPE_CHECKING:"',
         'b = "@overload"',
         'c = "assert_never("',
         "d = 1  # ...",
-    ]:
-        assert _line(text) not in excluded, text
+        "@overloaded",
+        "    assert_never_x(1)",
+    ],
+)
+def test_a_line_that_only_resembles_a_pattern_is_kept(tmp_path: Path, text: str) -> None:
+    assert _line(text) not in _excluded(tmp_path)

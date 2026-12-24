@@ -1,8 +1,10 @@
 """Enforce the coverage rules in docs/testing.md that coverage itself cannot.
 
-Each money module that exists needs 100% coverage and no exclusion pragmas, every other
-pragma in `src/` needs a reason, and the data must be newer than the code it measures.
-Run it after `pytest --cov`, which writes the coverage data it reads.
+Each money module that exists needs 100% coverage and no exclusion pragma anywhere in its
+text, every other pragma comment in `src/` needs a reason, and the data must be newer than
+the code it measures.
+Run it from the repo root as `python -m tools.check_coverage` after `pytest --cov`,
+which writes the coverage data it reads.
 """
 
 import os
@@ -14,12 +16,15 @@ from typing import TextIO
 
 import coverage
 
+from tools.freshness import WATCHED, stale_messages
+
 ROOT = Path(__file__).resolve().parent.parent
 MONEY_MODULES = ("ledger", "budget", "admin")
 # Every spelling coverage accepts, e.g. "#pragma:no cover", "# PRAGMA: NOCOVER", "no branch".
 PRAGMA = re.compile(r"#\s*pragma\s*:?\s*no\s*(cover|branch)", re.IGNORECASE)
-# What may separate a pragma from its reason, e.g. "# pragma: no cover - Windows only".
-REASON_SEPARATORS = " \t-:;,()"
+# A reason needs a word, e.g. "# pragma: no cover - Windows only". A later `#` directive,
+# such as a linter code, is not a reason.
+REASON = re.compile(r"[^\W_]")
 
 
 def module_files(package: Path, name: str) -> list[Path]:
@@ -31,17 +36,23 @@ def module_files(package: Path, name: str) -> list[Path]:
     return [single] if single.is_file() else []
 
 
-def pragma_comments(path: Path) -> list[tuple[int, str]]:
-    """Each pragma in a comment, as its line number and the text after it."""
-    found = []
+def has_pragma_text(path: Path) -> bool:
+    """Whether any line holds a pragma, even inside a string, as coverage itself reads it."""
+    return bool(PRAGMA.search(path.read_text(encoding="utf-8")))
+
+
+def unexplained_pragmas(path: Path) -> list[int]:
+    """Lines whose pragma comment gives no reason before any further `#` directive."""
+    lines = []
     with path.open("rb") as source:
         for token in tokenize.tokenize(source.readline):
             if token.type != tokenize.COMMENT:
                 continue
-            match = PRAGMA.search(token.string)
-            if match:
-                found.append((token.start[0], token.string[match.end() :]))
-    return found
+            for match in PRAGMA.finditer(token.string):
+                reason = token.string[match.end() :].split("#", 1)[0]
+                if not REASON.search(reason):
+                    lines.append(token.start[0])
+    return lines
 
 
 def _normalized(path: Path | str) -> str:
@@ -66,7 +77,7 @@ def check(
         failures += [
             f"{path.name} in {name}: coverage pragmas are not allowed in money modules"
             for path in files
-            if pragma_comments(path)
+            if has_pragma_text(path)
         ]
         unmeasured = [path for path in files if _normalized(path) not in measured]
         failures += [f"{path.name} in {name}: no coverage data" for path in unmeasured]
@@ -78,36 +89,21 @@ def check(
     for path in sorted(package.rglob("*.py")):
         if _normalized(path) in money_files:
             continue
-        failures += [
-            f"{path.relative_to(package).as_posix()}:{line}: pragma needs a reason"
-            for line, rest in pragma_comments(path)
-            if not rest.strip(REASON_SEPARATORS)
-        ]
+        name = path.relative_to(package).as_posix()
+        try:
+            failures += [
+                f"{name}:{line}: pragma needs a reason" for line in unexplained_pragmas(path)
+            ]
+        except (SyntaxError, tokenize.TokenError, UnicodeDecodeError) as error:
+            failures.append(f"{name}: cannot be read: {error}")
     return failures
 
 
-def newer_sources(data_file: Path, roots: list[Path]) -> list[Path]:
-    """Python files changed after the coverage data was written."""
-    if not data_file.is_file():
-        return []
-    written = data_file.stat().st_mtime
-    return sorted(
-        path
-        for root in roots
-        for path in root.rglob("*.py")
-        if "__pycache__" not in path.parts and path.stat().st_mtime > written
+def main(root: Path = ROOT, watched: list[Path] = WATCHED) -> int:
+    data_file = Path(os.environ.get("COVERAGE_FILE", root / ".coverage"))
+    failures = stale_messages(data_file, watched, root) or check(
+        root / "src" / "freelunch", data_file, root / "pyproject.toml"
     )
-
-
-def main() -> int:
-    data_file = Path(os.environ.get("COVERAGE_FILE", ROOT / ".coverage"))
-    stale = newer_sources(data_file, [ROOT / "src", ROOT / "tests"])
-    failures = [
-        f"{path.relative_to(ROOT).as_posix()}: changed after the coverage data; run pytest --cov"
-        for path in stale
-    ]
-    if not failures:
-        failures = check(ROOT / "src" / "freelunch", data_file, ROOT / "pyproject.toml")
     for failure in failures:
         print(failure, file=sys.stderr)
     return 1 if failures else 0

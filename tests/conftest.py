@@ -3,18 +3,12 @@
 import ipaddress
 import os
 import socket
-import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 _LOOPBACK_NAMES = {"localhost"}
-
-# The only skips docs/testing.md allows: a platform that lacks a feature, anywhere,
-# and a missing tool, only outside CI.
-PLATFORM_SKIPS = frozenset({"Windows has no socket.sendmsg"})
-LOCAL_TOOL_SKIPS = frozenset({"gitleaks is not installed"})
 
 
 class NetworkBlockedError(RuntimeError):
@@ -95,27 +89,7 @@ def pin_coverage_file(rootpath: Path) -> None:
     os.environ["COVERAGE_FILE"] = str(rootpath / ".coverage")
 
 
-def in_ci() -> bool:
-    return os.environ.get("CI", "").lower() in ("true", "1")
-
-
-def disallowed_skips(reasons: list[str], ci: bool) -> list[str]:
-    """The skip reasons that docs/testing.md does not allow."""
-    allowed = PLATFORM_SKIPS if ci else PLATFORM_SKIPS | LOCAL_TOOL_SKIPS
-    return [reason for reason in reasons if reason not in allowed]
-
-
-def _skip_reason(report: pytest.TestReport) -> str:
-    if hasattr(report, "wasxfail"):
-        return f"xfail: {report.wasxfail}"
-    longrepr = report.longrepr
-    if isinstance(longrepr, tuple):
-        return str(longrepr[2]).removeprefix("Skipped: ")
-    return str(longrepr)
-
-
 _session_patch = pytest.MonkeyPatch()
-_skip_reasons: list[str] = []
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -126,19 +100,6 @@ def pytest_configure(config: pytest.Config) -> None:
 
 def pytest_unconfigure(config: pytest.Config) -> None:
     _session_patch.undo()
-
-
-def pytest_runtest_logreport(report: pytest.TestReport) -> None:
-    if report.skipped:
-        _skip_reasons.append(_skip_reason(report))
-
-
-def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    disallowed = disallowed_skips(_skip_reasons, in_ci())
-    if disallowed:
-        for reason in disallowed:
-            print(f"\nskip not allowed by docs/testing.md: {reason}", file=sys.stderr)
-        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 @pytest.fixture(autouse=True)

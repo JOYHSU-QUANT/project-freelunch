@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -11,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+from tools.check_skips import in_ci
 
 ROOT = Path(__file__).resolve().parent.parent
 HOOK = ROOT / ".claude" / "hooks" / "require_commit_ready.py"
@@ -91,9 +94,11 @@ def test_skipping_the_scan_is_blocked_even_with_a_token(
     assert _hook(command, repo) == expected
 
 
-def _commit(repo: Path, name: str, text: str, email: str = NOREPLY) -> tuple[int, str]:
+def _commit(
+    repo: Path, name: str, text: str, email: str = NOREPLY, hooks: Path = ROOT / ".githooks"
+) -> tuple[int, str]:
     shutil.copy(ROOT / ".gitleaks.toml", repo)
-    _run(["git", "config", "core.hooksPath", (ROOT / ".githooks").as_posix()], repo)
+    _run(["git", "config", "core.hooksPath", hooks.as_posix()], repo)
     _run(["git", "config", "user.email", email], repo)
     (repo / name).write_text(text, encoding="utf-8")
     _run(["git", "add", "-f", name], repo)
@@ -103,7 +108,7 @@ def _commit(repo: Path, name: str, text: str, email: str = NOREPLY) -> tuple[int
 
 # In CI a missing gitleaks must fail these tests, not skip them.
 needs_gitleaks = pytest.mark.skipif(
-    shutil.which("gitleaks") is None and not os.environ.get("CI"),
+    shutil.which("gitleaks") is None and not in_ci(),
     reason="gitleaks is not installed",
 )
 
@@ -156,15 +161,72 @@ def test_pre_commit_blocks_a_key_without_printing_it(repo: Path) -> None:
     assert key not in output
 
 
-def test_pre_commit_blocks_a_gitleaks_version_other_than_the_pinned_one(
-    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+PINNED = re.search(
+    r'GITLEAKS_VERSION:\s*"([0-9.]+)"',
+    (ROOT / ".github" / "actions" / "install-gitleaks" / "action.yml").read_text(encoding="utf-8"),
+)
+
+
+def _fake_gitleaks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str) -> None:
+    """Put a gitleaks first on PATH that reports `version` and finds nothing."""
     fake = tmp_path / "bin"
     fake.mkdir()
     # Git runs the hook with its own sh, which finds a script by its shebang on every platform.
-    (fake / "gitleaks").write_text("#!/bin/sh\necho 0.0.1\n", encoding="utf-8", newline="\n")
+    script = f'#!/bin/sh\nif [ "$1" = version ]; then echo {version}; fi\nexit 0\n'
+    (fake / "gitleaks").write_text(script, encoding="utf-8", newline="\n")
     (fake / "gitleaks").chmod(0o755)
     monkeypatch.setenv("PATH", f"{fake}{os.pathsep}{os.environ['PATH']}")
+
+
+def _hooks_without_pin(tmp_path: Path, action: str | None) -> Path:
+    """A copy of the hooks folder next to an action.yml with `action` as its text, or none."""
+    copy = tmp_path / "copy"
+    shutil.copytree(ROOT / ".githooks", copy / ".githooks")
+    if action is not None:
+        folder = copy / ".github" / "actions" / "install-gitleaks"
+        folder.mkdir(parents=True)
+        (folder / "action.yml").write_bytes(action.encode())
+    return copy / ".githooks"
+
+
+def test_the_pinned_gitleaks_version_is_found() -> None:
+    assert PINNED
+
+
+@pytest.mark.parametrize("prefix", ["", "v"])
+def test_pre_commit_accepts_the_pinned_gitleaks_version(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefix: str
+) -> None:
+    assert PINNED
+    _fake_gitleaks(tmp_path, monkeypatch, prefix + PINNED.group(1))
+    code, output = _commit(repo, "a.txt", "hi")
+    assert code == 0, output
+
+
+def test_pre_commit_blocks_a_gitleaks_version_other_than_the_pinned_one(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_gitleaks(tmp_path, monkeypatch, "0.0.1")
     code, output = _commit(repo, "a.txt", "hi")
     assert code != 0
     assert "gitleaks 0.0.1 does not match the pinned" in output
+
+
+@pytest.mark.parametrize("action", [None, "runs:\n  using: composite\n"])
+def test_pre_commit_blocks_when_no_pinned_version_is_found(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str | None
+) -> None:
+    _fake_gitleaks(tmp_path, monkeypatch, "")
+    hooks = _hooks_without_pin(tmp_path, action)
+    code, output = _commit(repo, "a.txt", "hi", hooks=hooks)
+    assert code != 0
+    assert "does not match the pinned unknown" in output
+
+
+def test_pre_commit_reads_a_pin_from_a_crlf_action_file(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_gitleaks(tmp_path, monkeypatch, "1.2.3")
+    hooks = _hooks_without_pin(tmp_path, 'env:\r\n  GITLEAKS_VERSION: "1.2.3"\r\n')
+    code, output = _commit(repo, "a.txt", "hi", hooks=hooks)
+    assert code == 0, output
