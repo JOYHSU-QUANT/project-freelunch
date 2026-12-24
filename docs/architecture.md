@@ -38,7 +38,7 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Step permission | `agent` gets permission from `budget` before each step, including steps without a model call. |
 | Step and time limits | `budget` counts from zero for each run and refuses steps and calls past either limit. |
 | Remaining time | `budget` refuses a call whose full timeout does not fit in the remaining run time. |
-| Import test | The first PR adding these modules also tests imports in `src/`. |
+| Import test | Each PR that adds a module adds it to the import test. |
 
 ### Protected paths
 
@@ -152,7 +152,7 @@ Refuse when money or permissions are uncertain.
 | Fake model | Success, timeout, refused connection, missing cost, cost above reservation |
 | Limits | Exact limit, one micro-USD over, concurrent calls, step and time limits |
 | Calls | Crash after reservation, settlement on the next UTC day or month, cost above reservation |
-| Ledger | Missing ledger, failed settlement and repair, unrecorded cost that cannot be saved |
+| Ledger | Missing ledger, schema or metadata mismatch, failed settlement and repair, unrecorded cost that cannot be saved |
 | Controls | Block while stopped, both controls surviving restart |
 | Test/live mark | Test ledger with a real provider, live ledger with the fake model |
 | Opening spend | Resume and lift refused before it, older opening spend in a restored backup |
@@ -166,6 +166,24 @@ Refuse when money or permissions are uncertain.
 | Dependencies | Prefer the standard library and justify new runtime dependencies in the PR. |
 | Merge | Ruff, strict mypy, pytest, and the [coverage thresholds](testing.md#coverage) must pass in CI on Linux and Windows. |
 | Pre-commit hook tests | They skip locally without gitleaks and fail in CI without it. |
+| GitHub Actions | Pin every action except local ones to a full commit SHA, with its version in a comment. |
+| Downloaded tools | Pin the version and check the download against the SHA256 from the tool's published checksums. |
+| uv | CI pins the uv version and requires checksums for its download. |
+| Python | `requires-python` pins Python 3.12. |
+| Build backend | Use `uv_build` within the pinned uv version, so uv builds the project without downloading a backend. |
+| uv updates | Change the `uv_build` bounds in the same PR as CI's uv version. |
+| Python packages | `uv.lock` pins exact versions with hashes. |
+| CI install | CI installs with `uv sync --locked`. |
+| Version bounds | Leave version bounds out of `dependencies` and `dependency-groups`, because `uv.lock` pins them. |
+| Update PRs | Update dependencies only in a PR that changes nothing else. |
+| Listed changes | List every version change, including indirect packages that `uv.lock` changes. |
+| Release notes | Read each update's release notes. |
+| Action SHAs | Confirm an action's new SHA from the upstream repo's tag. |
+| Other sources | Take new hashes only from the tool's official source. |
+| Update timing | Check for updates at the start of each phase, and at least every 3 months. |
+| Security advisories | GitHub's Dependabot alerts report them. |
+| Advisory handling | Handle each advisory right away. |
+| Update bots | Never let a bot open update PRs. |
 
 ```bash
 uv sync --locked

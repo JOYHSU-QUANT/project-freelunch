@@ -28,6 +28,8 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.18"
+          # Fail instead of trusting a checksum from the download mirror.
+          require-checksums: "true"
           python-version: "3.12"
       - name: Install the locked dependencies
         # --locked fails when uv.lock does not match pyproject.toml.
