@@ -34,6 +34,7 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Terminal | Except for stop, `admin` refuses to write unless stdin and stdout are an interactive terminal. This guards against piped input by mistake; a pseudo-terminal gets past it, so [process isolation](#process-isolation) is the real boundary. Tests replace the check only through a parameter of the Python entry function, never through an environment variable, argument, or config value. |
 | Stop | Writes at once with its reason, without the run lock or a confirmation, because it is the emergency control. It takes the admin lock like every `admin` write and refuses at once while another `admin` command holds it. |
 | Wrong folder | A missing ledger error shows the resolved path, so a stop run from the wrong folder is obvious. |
+| Stop refused | When another `admin` command holds the admin lock, stop says so and asks the human to finish or end that command, then run stop again. |
 | Locks | `state` locks `<name>.db.lock`, and `admin` writes lock `<name>.db.admin-lock`, both without waiting, with `msvcrt.locking` and `LK_NBLCK` on byte 0 on Windows and `fcntl.flock` with `LOCK_EX` and `LOCK_NB` elsewhere, so a held lock refuses at once. Each file stays open while its lock is held and is never deleted, moved, or archived. |
 | Other entries | `admin` records every entry that `budget` does not write. |
 | Clock module | Every module may import `clock`, which imports nothing. |
@@ -80,6 +81,7 @@ A local fake-model run can use one process. Import rules alone cannot contain de
 | Deny the agent process access to the key | Yes | Yes |
 | Deny the agent process write access to the ledger and code | Yes | Yes |
 | Deny the agent process any way to run `freelunch.admin` | Yes | Yes |
+| Deny the agent process any access to the files in `data/`, lock files included | Yes | Yes |
 | Enforce step and time limits outside the agent process | Yes | Yes |
 | Compare the ledger with the provider's usage records to detect unrecorded costs | Yes | — |
 | Meet the [experiment's budget requirement](experiment-rules.md#4-technology) | Yes | — |

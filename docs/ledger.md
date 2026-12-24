@@ -45,6 +45,10 @@ for modules, model calls, and errors.
 | Overrun block | Record the call ID, reservation, and actual cost with the reason. |
 | Run lock | Resume and lift require it, but stop never does. |
 | Admin lock | Every `admin` write, stop included, takes `<name>.db.admin-lock` without waiting, so only one `admin` command writes at a time. A run never takes it, so stop works while the agent runs. |
+| When to lock | Create, replace, and restore hold it for the whole command. Every other write takes it only after the human types `yes`, reads the state again, and releases it after the write, so a command waiting at its prompt never blocks stop. |
+| Lock order | `admin` takes the admin lock first, then any run lock it needs, and releases both on any refusal. |
+| Before locking | Except for create, `admin` checks that the ledger exists, showing the resolved path, before it creates any lock file. |
+| Reading only | A command that only shows opens the ledger read-only and creates no file. |
 
 ## Storage rules
 
@@ -68,7 +72,7 @@ for modules, model calls, and errors.
 | Create names | Create refuses on the files listed under [create or restore](#create-or-restore), lists leftover temporary files and continues, and never counts a lock file. |
 | Repair names | Repair reads only the final unrecorded-cost file. |
 | Replace and restore names | They refuse if any name with the attempt's timestamp exists before the attempt creates it, list leftover temporary files of earlier attempts and continue, archive the ledger, its SQLite companion files, and its unrecorded-cost file but never a lock file, and read archived unrecorded-cost files for opening spend. |
-| Install check | Immediately before moving the prepared ledger to its final name, require that no SQLite companion file exists at a final name, and refuse the attempt otherwise. The admin lock keeps every other writer out, so a companion file there can only come from an earlier crash. |
+| Install check | Immediately before moving the prepared ledger to its final name, require that no SQLite companion file exists at a final name, and refuse the attempt otherwise. The run and admin locks keep every other writer out, so a companion file there can only come from an earlier crash. |
 | Clock in tests | A test that repeats an attempt advances the controlled clock, so each attempt gets new names. |
 | Unreadable | A missing file, table, trigger, first entry, test/live mark, or schema version makes the ledger unreadable and never means zero spending. |
 | Time format | Use timezone-aware datetimes and one UTC ISO 8601 text format with microseconds. |
@@ -92,7 +96,7 @@ Applies to new ledgers, replacements for lost or damaged ledgers, and restored b
 
 ```mermaid
 flowchart TD
-    Lock["Take run lock"] --> Prepare["Prepare ledger under temporary name"]
+    Lock["Take admin lock, then run lock"] --> Prepare["Prepare ledger under temporary name"]
     Prepare --> Mark["Append create/restore entry, stop, and block atomically"]
     Mark --> Close["Close it and confirm no SQLite companion files"]
     Close --> Archive["Archive old files"]
@@ -106,7 +110,7 @@ flowchart TD
 |---|---|
 | Who | Only `admin` creates, replaces, or restores a ledger. |
 | Run lock | Hold it until the ledger has its final name. |
-| Admin lock | Hold it for the whole command, so a stop during a create, replace, or restore refuses at once and says the new ledger starts stopped. |
+| Admin lock | Hold it for the whole command, so a stop during a create, replace, or restore refuses at once. The new ledger starts stopped. |
 | Manual copies | Never copy a backup into place by hand. |
 | Create | Refuse if a ledger, SQLite companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
 | Replace or restore | Use a separate explicit command whenever old or archived files exist. |
@@ -124,6 +128,7 @@ flowchart TD
 |---|---|
 | Preconditions | Take the run lock again and require an active stop. |
 | Archived costs | Show every archived unrecorded-cost file, grouped by reservation month. |
+| Orphaned companions | Show every archived companion file that has no archived ledger with the same timestamp, such as the `-wal` of an unreadable ledger whose archive was interrupted. |
 | Damaged lines | Show each with its file and line number and exit. The human reruns with the call period and amount for each line, named by file and line number. |
 | Date | Show the UTC date for confirmation and refuse the entry if the day changes afterward. |
 | Totals | After the stop, a human reads and enters the provider totals for the current UTC month and day. |

@@ -112,7 +112,7 @@ flowchart LR
 | 1c | Admin input | Amounts outside the ASCII pattern or above the maximum, and invalid ledger names, are rejected. Every write except stop is refused without an interactive terminal or an exact `yes`, and a command without its inputs writes nothing. |
 | 1c | Resume and lift | Both are refused before opening spend or without the run lock. |
 | 1c | Stop | It works while another process holds the run lock, and refuses at once while another `admin` command holds the admin lock. |
-| 1c | Admin lock | Two `admin` writes never run at once, and a run never takes the admin lock. |
+| 1c | Admin lock | Two `admin` writes never run at once, a run never takes the admin lock, and stop works while another command waits at its prompt. |
 | 1c | Opening-spend amounts | Negative differences, a daily amount above the monthly amount, and zero totals are stored as the [ledger rules](../ledger.md#create-or-restore) require. |
 | 1c | Opening-spend conditions | It is refused without the run lock, while not stopped, or if the UTC day changes. |
 | 2 | Approved models | Unapproved models are rejected, and the fake model has a nonzero price. |
