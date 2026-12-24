@@ -1,6 +1,6 @@
 # Phase 1 · Agent Core
 
-**Status** — Draft
+**Status** — Confirmed · **Milestone** — Phase 1
 
 Implement the [experiment rules](../experiment-rules.md) using the [architecture](../architecture.md)
 and [ledger rules](../ledger.md).
@@ -67,16 +67,22 @@ sequenceDiagram
 
 ## PR plan
 
+PR 1 is split into three PRs to keep each review small. "PR 1" below means all three.
+
 ```mermaid
 flowchart LR
-    PR1["1 · Test ledger"] --> PR2["2 · Budget gateway"]
+    PR1a["1a · Clock and test base"] --> PR1b["1b · Ledger storage"]
+    PR1b --> PR1c["1c · Run lock and admin"]
+    PR1c --> PR2["2 · Budget gateway"]
     PR2 --> PR3["3 · Recovery and administration"]
     PR3 --> PR4["4 · Local agent run"]
 ```
 
 | PR | Deliverable |
 |---|---|
-| 1 | Append-only SQLite ledger, run lock, test-ledger initialization, opening spend, and stop/block controls |
+| 1a | `clock`, and tests that cover and guard code run in a spawned worker |
+| 1b | Append-only SQLite ledger: schema, metadata, schema version, entries, and the checks on opening |
+| 1c | Run lock, test-ledger creation, opening spend, and stop, resume, block, and lift through `admin` |
 | 2 | Fake model, reservation, model call, settlement, rejection reasons, and saving unrecorded costs |
 | 3 | Startup recovery, unrecorded-cost repair, ledger restore, and remaining human ledger entries |
 | 4 | Manual entry point, step and time limits, agent loop, progress, and run records |
@@ -85,27 +91,31 @@ flowchart LR
 
 | PR | Check | Passes when |
 |---|---|---|
-| 1 | Clock | `clock` exists, and the import test allows every module to import it. |
-| 1 | Child coverage | A test proves that code run only in a spawned worker is covered. |
-| 1 | Child guard | A test proves that a spawned worker started from the test entry point cannot reach a non-loopback host. |
-| 1–3 | Coverage | `tools/check_coverage.py` passes for every [money module](../testing.md#coverage) the PR adds. |
-| 1–3 | Skips | `tools/check_skips.py` passes on the full test run. |
+| 1a | Clock | `clock` exists, and the import test allows every module to import it. |
+| 1a | Child coverage | A test proves that code run only in a spawned worker is covered. |
+| 1a | Child guard | A test proves that a spawned worker started from the test entry point cannot reach a non-loopback host. |
+| 1–4 | Coverage | `tools/check_coverage.py` passes for every [money module](../testing.md#coverage) the PR adds or changes. |
+| 1–4 | Skips | `tools/check_skips.py` passes on the full test run. |
 | 1–4 | Imports | Tests enforce the [module boundaries](../architecture.md#modules) for every module added so far. |
-| 1 | Append-only | Updates, deletes, replacements, and duplicate settlements are rejected. |
-| 1 | Opening the ledger | A missing ledger and both test/live mark mismatches are rejected. |
-| 1 | Schema version | A missing, older, or newer schema version makes the ledger unreadable. |
-| 1 | Metadata | Triggers reject a metadata insert, update, or delete after creation. |
-| 1 | Schema mismatch | A second metadata row or a changed, missing, or extra schema entry makes the ledger unreadable. |
-| 1 | Version test | A test fails when the expected schema changes without a new version. |
-| 1 | Real-provider mismatch | The test uses a stand-in configuration marked as a real provider and calls no real API. |
-| 1 | Other ledger rules | Invalid file names, backward time, invalid corrections, and missing reasons are rejected. |
-| 1 | Existing files | Create refuses when a ledger, companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
-| 1 | Controls | A block can be recorded while stopped. |
-| 1 | Interrupted creation | No run can start, and repeating the command succeeds despite leftover temporary files. |
-| 1 | Resume and lift | Both are refused before opening spend or without the run lock. |
-| 1 | Stop | It works while another process holds the run lock. |
-| 1 | Opening-spend amounts | Negative differences, a daily amount above the monthly amount, and zero totals are stored as the [ledger rules](../ledger.md#create-or-restore) require. |
-| 1 | Opening-spend conditions | It is refused without the run lock, while not stopped, or if the UTC day changes. |
+| 1b | Append-only | Updates, deletes, replacements, and duplicate settlements are rejected. |
+| 1b | Opening the ledger | A missing ledger and both test/live mark mismatches are rejected. |
+| 1b | Schema version | A missing, older, or newer schema version makes the ledger unreadable. |
+| 1b | Metadata | Triggers reject a metadata insert, update, or delete after creation. |
+| 1b | Schema mismatch | A second metadata row or a changed, missing, or extra schema entry makes the ledger unreadable. |
+| 1b | Version test | A test fails when the expected schema changes without a new version. |
+| 1b | Real-provider mismatch | The test uses a stand-in configuration marked as a real provider and calls no real API. |
+| 1b | Journal mode | Every connection reports `delete` as its journal mode, a read-only open leaves no new file beside the ledger, and a read-only open after an interrupted write reports the ledger unreadable. |
+| 1b | Other ledger rules | Invalid file names, backward time, invalid corrections, and missing reasons are rejected; a zero correction that names a line is valid. |
+| 1c | Existing files | Create refuses when a ledger, companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
+| 1c | Controls | A block can be recorded while stopped. |
+| 1c | Interrupted creation | Opening the ledger under its final name is refused, and repeating the command succeeds despite leftover temporary files. |
+| 1c | File names | Name timestamps hold no `:`, a name collision refuses without overwriting, create lists leftover temporary files and continues, lock files never count, and a companion file at a final name refuses the install. Tests that repeat an attempt advance the clock. |
+| 1c | Admin input | Amounts outside the ASCII pattern or above the maximum, and invalid ledger names, are rejected. Every write except stop is refused without an interactive terminal or an exact `yes`, and a command without its inputs writes nothing. |
+| 1c | Resume and lift | Both are refused before opening spend or without the run lock. |
+| 1c | Stop | It works while another process holds the run lock, and refuses at once while another `admin` command holds the admin lock. |
+| 1c | Admin lock | Two `admin` writes never run at once, a run never takes the admin lock, and stop works while another command waits at its prompt. |
+| 1c | Opening-spend amounts | Negative differences, a daily amount above the monthly amount, and zero totals are stored as the [ledger rules](../ledger.md#create-or-restore) require. |
+| 1c | Opening-spend conditions | It is refused without the run lock, while not stopped, or if the UTC day changes. |
 | 2 | Approved models | Unapproved models are rejected, and the fake model has a nonzero price. |
 | 2 | Rejection reasons | Every cause available in this PR returns its own typed reason. |
 | 2 | Limits | The exact limit passes and one micro-USD over is rejected. |
@@ -118,6 +128,10 @@ flowchart LR
 | 2 | Failed save | An unrecorded cost that cannot be saved ends the process with its call ID and amount. |
 | 3 | Crash recovery | Open reservations settle at their reserved amounts. |
 | 3 | Repair | Unrecorded costs are settled after a failed settlement. |
+| 3 | Repair reruns | Damaged and unmatched lines are handled by line number, a handled line is skipped on a later run, an identical line elsewhere in the file is not, and on a human rerun a damaged or unmatched line whose call is already settled correctly closes with a zero correction. |
+| 3 | Install check | A companion file at a final name refuses a replace or restore before the move. |
+| 3 | Archive order | An interrupted or failed archive leaves no ledger at the final name. |
+| 3 | Archived journal | An archived ledger whose journal was archived beside it or separated from it is unreadable, needs a stated mark, and is refused as a restore source. |
 | 3 | Human entries | Other costs, income, refunds, credit purchases, and corrections are recorded in the right months. |
 | 3 | Test/live mark | Replacing or restoring cannot change it. |
 | 3 | Replacement | An existing unrecorded-cost file is archived with the old ledger. |
@@ -126,7 +140,7 @@ flowchart LR
 | 3 | Interrupted restore | A repeated command shows every archived unrecorded-cost file, grouped by reservation month. |
 | 3 | Restored backup | Opening spend from before the latest restore does not allow resume or lift. |
 | 4 | Full path | A fake-model run completes and logs rejection reasons. |
-| 4 | Startup | A second active run, stop, block, or unrecorded costs prevent both recovery and a run. |
+| 4 | Startup | A second active run, stop, block, or unrecorded costs prevent both recovery and a run, while leftover temporary and archive files do not. |
 | 4 | Failed startup | An unreadable ledger, a mark mismatch, or a failed recovery write prevents the run. |
 | 4 | Run limits | `budget` refuses steps and calls past the step or time limit with a typed reason, and the run saves state and exits. |
 | 4 | Rejections | Only a per-call limit rejection lets the run continue. |
@@ -138,14 +152,13 @@ flowchart LR
 
 | Item | Rule |
 |---|---|
-| Phase 1 | It closes after all four PRs merge and the acceptance checks pass. |
-| Merge decision | All four PRs are expected to touch [protected paths](../architecture.md#protected-paths), so the project owner decides. |
+| Phase 1 | It closes after all six PRs merge and the acceptance checks pass. |
+| Merge decision | All six PRs are expected to touch [protected paths](../architecture.md#protected-paths), so the project owner decides. |
 
 ## Decisions and prerequisites
 
 | Item | When |
 |---|---|
-| Confirm the fake-model completion criteria and PR order | Before PR 1 |
 | Define the fixed set of rejection reasons in the [architecture](../architecture.md#errors) | Before PR 2 |
 | Set the call timeout in `budget/limits.py` and the approved model list | In PR 2 |
 | Add backup rules and which backups can be restored, including other schema versions, to the [ledger rules](../ledger.md), with item 5 of issue #5 | Before PR 3 |
