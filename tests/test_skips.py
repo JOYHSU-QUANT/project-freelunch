@@ -176,7 +176,7 @@ def _main(tmp_path: Path, results: Path, source: str = "def test_x():\n    pass\
     (tests / "test_a.py").write_text(source, encoding="utf-8")
     # Dated after the setup, as a real report is written after the code it tests.
     os.utime(results, (AHEAD, AHEAD))
-    return main(results, [tests], tests, tmp_path / "src")
+    return main(results, [tests], tests, tmp_path / "src", tmp_path / "tools")
 
 
 def test_main_rejects_a_report_older_than_the_code(tmp_path: Path) -> None:
@@ -249,6 +249,7 @@ def test_the_hiding_names_are_those_docs_testing_lists() -> None:
         "pytest_plugins",
         "pluginmanager",
         "hookimpl",
+        "_pytest",
     }
 
 
@@ -359,6 +360,8 @@ def test_pytest_is_configured_to_run_every_test() -> None:
     assert runs == [["-q", "-rs", "--cov", "--junitxml=.pytest-results.xml"]]
     # pytest and coverage read these in place of pyproject.toml.
     assert [name for name in ROOT_CONFIGS if (ROOT / name).exists()] == []
+    # The root is importable from the tests, and the hiding-name scan does not read it.
+    assert [path.name for pattern in ("*.py", "*.pyw") for path in ROOT.glob(pattern)] == []
     workflows = [path.read_text(encoding="utf-8") for path in (ROOT / ".github").rglob("*.y*ml")]
     assert [line for text in workflows for line in overriding_lines(text)] == []
 
@@ -453,3 +456,12 @@ def test_a_plugin_that_rewrites_results_is_caught_in_a_real_run(tmp_path: Path) 
     assert check(results, "linux", ci=True) == []
     names = {line.split(": ")[1].split()[0] for line in hiding_names(tmp_path / "suite")}
     assert names == {"hookimpl", "pytest_runtest_logreport", "pluginmanager"}
+
+
+@pytest.mark.parametrize("folder", ["src", "tools"])
+def test_main_rejects_a_hiding_name_in_importable_code(tmp_path: Path, folder: str) -> None:
+    (tmp_path / folder).mkdir()
+    (tmp_path / folder / "helper.py").write_text(
+        "def pytest_pyfunc_call(pyfuncitem):\n    return True\n", encoding="utf-8"
+    )
+    assert _main(tmp_path, _passing(tmp_path)) == 1

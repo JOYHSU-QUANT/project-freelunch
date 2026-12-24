@@ -50,10 +50,20 @@ def newer_sources(report: Path, watched: list[Path]) -> list[Path]:
     return sorted(path for path in paths if path.stat().st_mtime > written)
 
 
+def missing_sources(report: Path, watched: list[Path]) -> list[Path]:
+    """Watched paths gone since the report was written; a root config may not exist at all."""
+    if not report.is_file():
+        return []
+    return [path for path in watched if not path.exists() and path.name not in ROOT_CONFIGS]
+
+
 def stale_messages(report: Path, watched: list[Path], root: Path = ROOT) -> list[str]:
     return [
         f"{_shown(path, root)}: changed after {report.name}; run the tests again"
         for path in newer_sources(report, watched)
+    ] + [
+        f"{_shown(path, root)}: missing; run the tests again"
+        for path in missing_sources(report, watched)
     ]
 
 

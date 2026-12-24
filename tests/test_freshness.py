@@ -4,7 +4,14 @@ import os
 import time
 from pathlib import Path
 
-from tools.freshness import ROOT, ROOT_CONFIGS, WATCHED, newer_sources, stale_messages
+from tools.freshness import (
+    ROOT,
+    ROOT_CONFIGS,
+    WATCHED,
+    missing_sources,
+    newer_sources,
+    stale_messages,
+)
 
 # The report's time, ahead of everything a test sets up, so setup alone never looks newer.
 WRITTEN = time.time() + 1000
@@ -126,3 +133,19 @@ def test_the_watched_paths_cover_what_the_tests_read() -> None:
         "conftest.py",
         ".coveragerc",
     )
+
+
+def test_a_watched_file_deleted_after_the_report_is_stale(tmp_path: Path) -> None:
+    report = _report(tmp_path)
+    gone = tmp_path / "uv.lock"
+    assert missing_sources(report, [gone]) == [gone]
+    assert stale_messages(report, [gone], tmp_path) == ["uv.lock: missing; run the tests again"]
+
+
+def test_a_root_config_may_be_absent(tmp_path: Path) -> None:
+    report = _report(tmp_path)
+    assert missing_sources(report, [tmp_path / name for name in ROOT_CONFIGS]) == []
+
+
+def test_nothing_is_missing_without_a_report(tmp_path: Path) -> None:
+    assert missing_sources(tmp_path / "report.xml", [tmp_path / "uv.lock"]) == []

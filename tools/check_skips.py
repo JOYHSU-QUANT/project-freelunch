@@ -18,6 +18,7 @@ from tools.freshness import ROOT, WATCHED, stale_messages
 RESULTS = ROOT / ".pytest-results.xml"
 TESTS = ROOT / "tests"
 SRC = ROOT / "src"
+TOOLS = ROOT / "tools"
 # Names that keep a test out of the report instead of skipping it, mark an expected
 # failure, which passes unseen when it is not strict, or replace how a test runs, which can
 # report a pass without running it.
@@ -39,6 +40,7 @@ HIDING = frozenset(
         "pytest_plugins",
         "pluginmanager",
         "hookimpl",
+        "_pytest",
     }
 )
 # Long lists bury the cause, e.g. a partial run that leaves out most tests.
@@ -180,9 +182,13 @@ def hiding_names(*folders: Path) -> list[str]:
 
 
 def main(
-    results: Path = RESULTS, watched: list[Path] = WATCHED, tests: Path = TESTS, src: Path = SRC
+    results: Path = RESULTS,
+    watched: list[Path] = WATCHED,
+    tests: Path = TESTS,
+    src: Path = SRC,
+    tools: Path = TOOLS,
 ) -> int:
-    failures = stale_messages(results, watched) or hiding_names(tests, src)
+    failures = stale_messages(results, watched) or hiding_names(tests, src, tools)
     if not failures:
         failures = check(results, sys.platform, in_ci(), defined_tests(tests))
     for failure in failures:
