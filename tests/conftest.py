@@ -89,11 +89,24 @@ def pin_coverage_file(rootpath: Path) -> None:
     os.environ["COVERAGE_FILE"] = str(rootpath / ".coverage")
 
 
+def remove_unwritten_reports(rootpath: Path, junit: str | None, coverage: bool) -> None:
+    """Delete each report this run will not rewrite, so the checks never read an old one."""
+    if junit is None or Path(junit).resolve() != (rootpath / ".pytest-results.xml").resolve():
+        (rootpath / ".pytest-results.xml").unlink(missing_ok=True)
+    if not coverage:
+        (rootpath / ".coverage").unlink(missing_ok=True)
+
+
 _session_patch = pytest.MonkeyPatch()
 
 
 def pytest_configure(config: pytest.Config) -> None:
     pin_coverage_file(config.rootpath)
+    remove_unwritten_reports(
+        config.rootpath,
+        config.option.xmlpath,
+        config.pluginmanager.has_plugin("_cov") and not config.option.no_cov,
+    )
     # Installed here, not in a fixture, so collection and fixtures of every scope are guarded.
     _install_network_guard(_session_patch)
 

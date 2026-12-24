@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-from tools.freshness import WATCHED, newer_sources, stale_messages
+from tools.freshness import ROOT, WATCHED, newer_sources, stale_messages
 
 
 def _at(path: Path, offset: float, reference: Path) -> Path:
@@ -48,5 +48,49 @@ def test_messages_name_each_changed_file(tmp_path: Path) -> None:
     ]
 
 
-def test_the_watched_paths_cover_code_tests_tools_and_configuration() -> None:
-    assert [path.name for path in WATCHED] == ["src", "tests", "tools", "pyproject.toml"]
+def test_nested_and_non_python_files_count(tmp_path: Path) -> None:
+    report = _report(tmp_path)
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    folder = tmp_path / "a"
+    newer = [_at(folder / "b" / "c.py", 10, report), _at(folder / "ci.yml", 10, report)]
+    assert newer_sources(report, [tmp_path / "a"]) == sorted(newer)
+
+
+def test_bytecode_caches_and_missing_files_do_not_count(tmp_path: Path) -> None:
+    report = _report(tmp_path)
+    (tmp_path / "a" / "__pycache__").mkdir(parents=True)
+    _at(tmp_path / "a" / "__pycache__" / "c.cpython-312.pyc", 10, report)
+    assert newer_sources(report, [tmp_path / "a", tmp_path / "gone.toml"]) == []
+
+
+def test_a_file_written_with_the_report_is_not_newer(tmp_path: Path) -> None:
+    report = _report(tmp_path)
+    _at(tmp_path / "a.py", 0, report)
+    assert newer_sources(report, [tmp_path]) == []
+
+
+def test_messages_show_nested_and_outside_paths(tmp_path: Path) -> None:
+    report = _report(tmp_path)
+    (tmp_path / "root" / "src").mkdir(parents=True)
+    nested = _at(tmp_path / "root" / "src" / "a.py", 10, report)
+    outside = _at(tmp_path / "b.py", 10, report)
+    assert stale_messages(report, [nested, outside], tmp_path / "root") == [
+        f"{outside.as_posix()}: changed after report.xml; run the tests again",
+        "src/a.py: changed after report.xml; run the tests again",
+    ]
+
+
+def test_the_watched_paths_cover_what_the_tests_read() -> None:
+    assert [path.relative_to(ROOT).as_posix() for path in WATCHED] == [
+        "src",
+        "tests",
+        "tools",
+        ".github",
+        ".githooks",
+        ".claude/hooks",
+        "docs/architecture.md",
+        "pyproject.toml",
+        "uv.lock",
+        ".gitleaks.toml",
+    ]
+    assert all(path.exists() for path in WATCHED)

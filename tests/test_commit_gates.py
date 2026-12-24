@@ -22,7 +22,14 @@ NOREPLY = "1+tester@users.noreply.github.com"
 
 def _run(args: list[str], cwd: Path, **kwargs: Any) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=False, **kwargs
+        args,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=60,
+        **kwargs,
     )
 
 

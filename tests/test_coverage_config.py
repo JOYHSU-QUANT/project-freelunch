@@ -40,6 +40,14 @@ d = 1  # ...
 @overloaded
 def k() -> None:
     assert_never_x(1)
+
+
+x=1
+
+
+@typing_overload
+def m() -> None:
+    pass
 """
 
 
@@ -78,6 +86,8 @@ def test_a_pattern_excludes_its_line(tmp_path: Path, text: str) -> None:
         "d = 1  # ...",
         "@overloaded",
         "    assert_never_x(1)",
+        "x=1",
+        "@typing_overload",
     ],
 )
 def test_a_line_that_only_resembles_a_pattern_is_kept(tmp_path: Path, text: str) -> None:

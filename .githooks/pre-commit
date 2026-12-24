@@ -36,7 +36,7 @@ if ! command -v gitleaks >/dev/null 2>&1; then
 fi
 # The same version CI installs, so a local scan never knows fewer rules than CI's.
 action="$(dirname "$0")/../.github/actions/install-gitleaks/action.yml"
-pinned="$(tr -d '\r' <"$action" 2>/dev/null | sed -n 's/^ *GITLEAKS_VERSION: *"\([0-9.]*\)" *$/\1/p' | head -n 1)"
+pinned="$(tr -d '\r' 2>/dev/null <"$action" | sed -n 's/^ *GITLEAKS_VERSION: *"\([0-9.]*\)" *$/\1/p' | head -n 1)"
 installed="$(gitleaks version 2>/dev/null | tr -d '\r')"
 if [ -z "$pinned" ] || [ "${installed#v}" != "$pinned" ]; then
     echo "pre-commit: gitleaks ${installed:-unknown} does not match the pinned ${pinned:-unknown}; refusing to commit." >&2

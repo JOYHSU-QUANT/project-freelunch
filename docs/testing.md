@@ -63,9 +63,11 @@ defines how to write and run tests.
 | Missing platform feature | A test may skip on a platform that lacks the feature, such as `socket.sendmsg` on Windows. |
 | Other skips | Not allowed. |
 | Expected failures | `xfail` counts as a skip, so it is not allowed, and `xfail_strict` fails an unexpected pass. |
+| Hidden tests | Code in `tests/` never uses `xfail`, `collect_ignore`, `collect_ignore_glob`, `pytest_collection_modifyitems`, `pytest_ignore_collect`, or `pytest_deselected`, which keep a test out of the report. The skip check fails on any of them. |
 | Collection skips | Skipping a whole module, e.g. with `pytest.importorskip`, is not allowed. |
-| Skip check | `tools/check_skips.py` reads pytest's junit report after the run and fails on any skip these rules do not allow. |
-| Separate process | The check runs outside pytest, so no test can change what it checks. |
+| Skip check | `tools/check_skips.py` reads pytest's junit report after the run and fails on any skip these rules do not allow, or on a report with no tests. |
+| Separate process | The check runs outside pytest, so a test cannot change the result it reads. |
+| Old reports | A pytest run deletes each report it will not rewrite, so the checks read only the last run's. Run the full command below before the checks; a subset run writes a partial report. |
 | Allowed reasons | Each allowed reason in `tools/check_skips.py` counts only under its condition, such as the platform. |
 | New allowed reason | Add it with its condition in the same PR as the skip. |
 | Reporting | Run pytest with `-rs` and report every skipped test. |
@@ -88,7 +90,7 @@ defines how to write and run tests.
 | Money pragma check | `tools/check_coverage.py` searches the whole text of each money module file, strings included, as coverage does. |
 | Other pragma check | Outside money modules, it reads pragmas from comments only. |
 | Money module files | Every file in a money module must have coverage data, even if no test imports it. |
-| Fresh data | Both checks fail if a file in `src/`, `tests/`, or `tools/`, or `pyproject.toml`, changed after their report was written. |
+| Fresh data | Both checks fail if their report is missing, or if anything the tests read changed after it was written: `src/`, `tests/`, `tools/`, `.github/`, `.githooks/`, `.claude/hooks/`, `docs/architecture.md`, `pyproject.toml`, `uv.lock`, or `.gitleaks.toml`. |
 | Other pragmas | Each needs a worded reason after it in the same comment, e.g. `# pragma: no cover - Windows only`. |
 | Child processes | Coverage includes subprocesses and `multiprocessing` workers. |
 | Crash paths | A child ended with `os._exit` saves no coverage, so cover the same code in-process too. |

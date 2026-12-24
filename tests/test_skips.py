@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.check_skips import Skip, allowed, check, in_ci, main
+from tools.check_skips import HIDING, Skip, allowed, check, hiding_names, in_ci, main
 
 PLATFORM = "Windows has no socket.sendmsg"
 MISSING_TOOL = "gitleaks is not installed"
@@ -45,6 +45,7 @@ def test_other_skips_are_not_allowed(skip: Skip) -> None:
         ("", False),
         ("false", False),
         ("0", False),
+        (" FALSE ", False),
     ],
 )
 def test_ci_is_read_from_the_environment(
@@ -82,28 +83,37 @@ def _report(tmp_path: Path, files: dict[str, str]) -> Path:
 @pytest.mark.parametrize(
     ("body", "expected"),
     [
-        ('pytest.skip("not today", allow_module_level=True)\n', "collection not allowed"),
-        ('pytest.importorskip("no_such_module_here")\n', "collection not allowed"),
+        (
+            'pytest.skip("not today", allow_module_level=True)\n',
+            ("test_sample: collection not allowed", "'Skipped: not today')"),
+        ),
+        (
+            'pytest.importorskip("no_such_module_here")\n',
+            (
+                "test_sample: collection not allowed",
+                "Skipped: could not import 'no_such_module_here'",
+            ),
+        ),
         (
             '@pytest.mark.skipif(True, reason="not today")\ndef test_x() -> None:\n    pass\n',
-            "test_x: skip not allowed by docs/testing.md: not today",
+            ("test_x: skip not allowed by docs/testing.md: not today",),
         ),
         (
             'def test_x() -> None:\n    pytest.skip("not today")\n',
-            "test_x: skip not allowed by docs/testing.md: not today",
+            ("test_x: skip not allowed by docs/testing.md: not today",),
         ),
         (
             '@pytest.mark.xfail(reason="later")\ndef test_x() -> None:\n    raise AssertionError\n',
-            "test_x: xfail not allowed by docs/testing.md: later",
+            ("test_x: xfail not allowed by docs/testing.md: later",),
         ),
     ],
 )
 def test_each_kind_of_skip_in_a_real_run_is_reported(
-    tmp_path: Path, body: str, expected: str
+    tmp_path: Path, body: str, expected: tuple[str, ...]
 ) -> None:
     failures = check(_report(tmp_path, {"test_sample.py": body}), "linux", ci=True)
     assert len(failures) == 1
-    assert expected in failures[0]
+    assert all(part in failures[0] for part in expected), failures[0]
 
 
 def test_an_allowed_skip_in_a_real_run_passes(tmp_path: Path) -> None:
@@ -126,17 +136,88 @@ def test_an_unreadable_report_fails(tmp_path: Path) -> None:
     assert check(results, "linux", ci=True)[0].startswith("results.xml cannot be read")
 
 
-def test_main_rejects_a_report_older_than_the_code(tmp_path: Path) -> None:
+def test_a_report_without_tests_fails(tmp_path: Path) -> None:
     results = tmp_path / "results.xml"
-    results.write_text("<testsuites/>", encoding="utf-8")
-    source = tmp_path / "code.py"
+    results.write_text("<testsuites><testsuite tests='0'/></testsuites>", encoding="utf-8")
+    assert check(results, "linux", ci=True) == ["results.xml holds no tests"]
+
+
+def _passing(tmp_path: Path, skipped: str = "") -> Path:
+    results = tmp_path / "results.xml"
+    results.write_text(
+        f"<testsuites><testsuite><testcase classname='t' name='x'>{skipped}</testcase>"
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    return results
+
+
+def _main(tmp_path: Path, results: Path) -> int:
+    tests = tmp_path / "tests"
+    tests.mkdir(exist_ok=True)
+    return main(results, [tests], tests)
+
+
+def test_main_rejects_a_report_older_than_the_code(tmp_path: Path) -> None:
+    results = _passing(tmp_path)
+    (tmp_path / "tests").mkdir()
+    source = tmp_path / "tests" / "test_code.py"
     source.write_text("", encoding="utf-8")
     written = results.stat().st_mtime
     os.utime(source, (written + 10, written + 10))
-    assert main(results, [tmp_path]) == 1
+    assert _main(tmp_path, results) == 1
 
 
 def test_main_passes_a_fresh_clean_report(tmp_path: Path) -> None:
-    results = tmp_path / "results.xml"
-    results.write_text("<testsuites/>", encoding="utf-8")
-    assert main(results, [tmp_path]) == 0
+    assert _main(tmp_path, _passing(tmp_path)) == 0
+
+
+def _skipped(reason: str) -> str:
+    return f"<skipped type='pytest.skip' message='{reason}'/>"
+
+
+@pytest.mark.parametrize(("platform", "expected"), [("win32", 0), ("linux", 1)])
+def test_main_judges_a_platform_skip_by_the_running_platform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str, expected: int
+) -> None:
+    monkeypatch.setattr(sys, "platform", platform)
+    assert _main(tmp_path, _passing(tmp_path, _skipped(PLATFORM))) == expected
+
+
+@pytest.mark.parametrize(("ci", "expected"), [("", 0), ("true", 1)])
+def test_main_judges_a_missing_tool_by_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ci: str, expected: int
+) -> None:
+    monkeypatch.setenv("CI", ci)
+    assert _main(tmp_path, _passing(tmp_path, _skipped(MISSING_TOOL))) == expected
+
+
+def test_main_rejects_a_test_that_uses_a_hiding_name(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "conftest.py").write_text("collect_ignore = []\n", encoding="utf-8")
+    assert _main(tmp_path, _passing(tmp_path)) == 1
+
+
+@pytest.mark.parametrize("name", sorted(HIDING))
+def test_each_hiding_name_in_code_is_reported(tmp_path: Path, name: str) -> None:
+    (tmp_path / "tests" / "deep").mkdir(parents=True)
+    (tmp_path / "tests" / "deep" / "test_a.py").write_text(f"x = 1\n{name} = 2\n", encoding="utf-8")
+    assert hiding_names(tmp_path / "tests") == [
+        f"tests/deep/test_a.py:2: {name} is not allowed by docs/testing.md"
+    ]
+
+
+def test_a_hiding_name_in_a_string_or_comment_passes(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text(
+        'x = "pytest.mark.xfail"  # xfail\n', encoding="utf-8"
+    )
+    assert hiding_names(tmp_path / "tests") == []
+
+
+def test_an_unreadable_test_file_is_reported(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("x = (\n", encoding="utf-8")
+    failures = hiding_names(tmp_path / "tests")
+    assert len(failures) == 1
+    assert failures[0].startswith("tests/test_a.py: cannot be read")

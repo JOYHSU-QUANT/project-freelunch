@@ -17,6 +17,9 @@ CLOCK = "clock"  # Every module may import it.
 NAMES = re.compile(r"`[^`]+`(, `[^`]+`)*")  # e.g. "`ledger`, `llm`"
 ROOT_INIT = "freelunch/__init__.py"
 DYNAMIC = "a dynamic import"
+# Modules and names that import or run code by name, out of sight of the table.
+DYNAMIC_MODULES = {"importlib", "runpy", "pkgutil", "builtins"}
+DYNAMIC_NAMES = {"__import__", "__builtins__", "exec", "eval"}
 
 
 def allowed_imports(architecture: str) -> dict[str, set[str]]:
@@ -28,7 +31,10 @@ def allowed_imports(architecture: str) -> dict[str, set[str]]:
         if not line.startswith("|"):
             break
         cells = [cell.strip() for cell in line.strip("|").split("|")]
-        rows[cells[0].strip("`")] = cells[2]
+        name = cells[0].strip("`")
+        if name in rows:
+            raise ValueError(f"{name}: listed twice")
+        rows[name] = cells[2]
     allowed = {}
     for name, rule in rows.items():
         named = set(re.findall(r"`([^`]+)`", rule))
@@ -59,6 +65,10 @@ def modules(package: Path) -> dict[str, list[Path]]:
     return found
 
 
+def _is_name(node: ast.expr, name: str) -> bool:
+    return isinstance(node, ast.Name) and node.id == name
+
+
 def imported_modules(path: Path, package: Path, top: str = "freelunch") -> set[str]:
     """The project modules a source file imports, absolute or relative."""
     here = path.relative_to(package).parts[:-1]  # the package the file is in
@@ -67,14 +77,18 @@ def imported_modules(path: Path, package: Path, top: str = "freelunch") -> set[s
         if isinstance(node, ast.Import):
             for alias in node.names:
                 names = alias.name.split(".")
-                if names[0] == "importlib":
+                if names[0] in DYNAMIC_MODULES:
                     found.add(DYNAMIC)
                 elif names[0] == top:
                     # A bare `import freelunch` reaches every module through attributes.
                     found.add(names[1] if len(names) > 1 else top)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            if node.func.id == "__import__":
-                found.add(DYNAMIC)
+        elif isinstance(node, ast.Name) and node.id in DYNAMIC_NAMES:
+            found.add(DYNAMIC)
+        elif isinstance(node, ast.Attribute) and (
+            node.attr in DYNAMIC_NAMES or (node.attr == "modules" and _is_name(node.value, "sys"))
+        ):
+            # `builtins.__import__`, `sys.modules`, and the like.
+            found.add(DYNAMIC)
         elif isinstance(node, ast.ImportFrom):
             if node.level:
                 up = node.level - 1
@@ -90,7 +104,7 @@ def imported_modules(path: Path, package: Path, top: str = "freelunch") -> set[s
                     found |= {alias.name for alias in node.names}
             elif node.module:
                 names = node.module.split(".")
-                if names[0] == "importlib":
+                if names[0] in DYNAMIC_MODULES:
                     found.add(DYNAMIC)
                     continue
                 if names[0] != top:
@@ -154,7 +168,14 @@ def test_the_table_rules_are_read_as_written() -> None:
 
 @pytest.mark.parametrize(
     "rule",
-    ["All Except `ledger`", "All but `ledger`", "Any", "`ledger` and `clock`", "`ledgr`"],
+    [
+        "All Except `ledger`",
+        "All but `ledger`",
+        "Any",
+        "`ledger` and `clock`",
+        "`ledgr`",
+        "All except `ledger`, junk",
+    ],
 )
 def test_an_unreadable_rule_is_an_error(rule: str) -> None:
     with pytest.raises(ValueError):
@@ -193,6 +214,13 @@ ALLOWED = {"ledger": {CLOCK}, "budget": {"ledger", CLOCK}, CLOCK: set(), "__main
         ("ledger/store.py", "import importlib\n", DYNAMIC),
         ("ledger/store.py", "from importlib import import_module\n", DYNAMIC),
         ("ledger/store.py", "x = __import__('freelunch.budget')\n", DYNAMIC),
+        ("ledger/store.py", "load = __import__\n", DYNAMIC),
+        ("ledger/store.py", "import builtins\n", DYNAMIC),
+        ("ledger/store.py", "import runpy\n", DYNAMIC),
+        ("ledger/store.py", "from pkgutil import resolve_name\n", DYNAMIC),
+        ("ledger/store.py", "import sys\nx = sys.modules['freelunch.budget']\n", DYNAMIC),
+        ("ledger/store.py", "exec('import freelunch.budget')\n", DYNAMIC),
+        ("ledger/store.py", "x = getattr(__builtins__, 'x')\n", DYNAMIC),
     ],
 )
 def test_a_forbidden_import_is_reported(
@@ -240,3 +268,8 @@ def test_the_package_root_may_import_no_project_module(package: Path) -> None:
     _write(package, "__init__.py", "from . import ledger\n")
     _write(package, "ledger/__init__.py")
     assert violations(package, ALLOWED) == [f"{ROOT_INIT}: imports ledger"]
+
+
+def test_a_module_listed_twice_is_an_error() -> None:
+    with pytest.raises(ValueError, match="ledger: listed twice"):
+        allowed_imports(_table("| `ledger` | Money | — |", "| `ledger` | Money | `clock` |"))

@@ -12,7 +12,7 @@ PYPI = "https://pypi.org/simple"
 # Any `uses:` key, also in a flow mapping or quoted, so no form escapes the check.
 USES = re.compile(r"""(?:^|[\s{,])["']?uses["']?\s*:\s*["']?([^\s"',}]+)["']?(.*)$""", re.MULTILINE)
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
-GITLEAKS_VERSION = re.compile(r'GITLEAKS_VERSION:\s*"([0-9.]+)"')
+GITLEAKS_VERSION = re.compile(r'^\s+GITLEAKS_VERSION:\s*"([0-9.]+)"', re.MULTILINE)
 UV_BUILD = re.compile(r"^uv_build>=([0-9.]+),<([0-9.]+)$")
 
 
@@ -137,6 +137,20 @@ def test_an_unpinned_action_is_reported(line: str) -> None:
 )
 def test_a_pinned_or_local_action_passes(line: str) -> None:
     assert unpinned_actions(line + "\n") == []
+
+
+def test_every_line_of_a_workflow_is_checked() -> None:
+    workflow = (
+        "    steps:\n"
+        "      - uses: actions/checkout@v4\n"
+        "      - uses: actions/setup-python@11d5960a326750d5838078e36cf38b85af677262 # v5.0.0\n"
+    )
+    assert unpinned_actions(workflow) == ["actions/checkout@v4"]
+
+
+def test_a_commented_gitleaks_pin_does_not_count() -> None:
+    text = '      GITLEAKS_VERSION: "8.30.1"\n# GITLEAKS_VERSION: "1.0.0"\n'
+    assert GITLEAKS_VERSION.findall(text) == ["8.30.1"]
 
 
 def test_a_package_from_another_index_is_reported() -> None:

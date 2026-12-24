@@ -16,9 +16,8 @@ from typing import TextIO
 
 import coverage
 
-from tools.freshness import WATCHED, stale_messages
+from tools.freshness import ROOT, WATCHED, stale_messages
 
-ROOT = Path(__file__).resolve().parent.parent
 MONEY_MODULES = ("ledger", "budget", "admin")
 # Every spelling coverage accepts, e.g. "#pragma:no cover", "# PRAGMA: NOCOVER", "no branch".
 PRAGMA = re.compile(r"#\s*pragma\s*:?\s*no\s*(cover|branch)", re.IGNORECASE)
@@ -74,11 +73,14 @@ def check(
             print(f"{name}: not added yet", file=out)
             continue
         money_files |= {_normalized(path) for path in files}
-        failures += [
-            f"{path.name} in {name}: coverage pragmas are not allowed in money modules"
-            for path in files
-            if has_pragma_text(path)
-        ]
+        for path in files:
+            try:
+                if has_pragma_text(path):
+                    failures.append(
+                        f"{path.name} in {name}: coverage pragmas are not allowed in money modules"
+                    )
+            except UnicodeDecodeError as error:
+                failures.append(f"{path.name} in {name}: cannot be read: {error}")
         unmeasured = [path for path in files if _normalized(path) not in measured]
         failures += [f"{path.name} in {name}: no coverage data" for path in unmeasured]
         if unmeasured:
@@ -101,9 +103,12 @@ def check(
 
 def main(root: Path = ROOT, watched: list[Path] = WATCHED) -> int:
     data_file = Path(os.environ.get("COVERAGE_FILE", root / ".coverage"))
-    failures = stale_messages(data_file, watched, root) or check(
-        root / "src" / "freelunch", data_file, root / "pyproject.toml"
-    )
+    if not data_file.is_file():
+        failures = [f"{data_file.name} is missing; run pytest with --cov"]
+    else:
+        failures = stale_messages(data_file, watched, root) or check(
+            root / "src" / "freelunch", data_file, root / "pyproject.toml"
+        )
     for failure in failures:
         print(failure, file=sys.stderr)
     return 1 if failures else 0

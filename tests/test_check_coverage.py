@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from coverage import CoverageData
 
-from tools.check_coverage import check, main
+from tools.check_coverage import MONEY_MODULES, check, main
 
 LEDGER = "x = 1\nif x:\n    y = 2\n"
 
@@ -54,7 +54,13 @@ def test_a_module_without_data_fails(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "pragma",
-    ["# pragma: no cover", "#pragma:no cover", "# PRAGMA: NOCOVER", "# pragma: no branch"],
+    [
+        "# pragma: no cover",
+        "#pragma:no cover",
+        "# PRAGMA: NOCOVER",
+        "# pragma: no branch",
+        "# pragma no cover",
+    ],
 )
 def test_a_coverage_pragma_fails_even_with_full_coverage(tmp_path: Path, pragma: str) -> None:
     package = _package(tmp_path, f"x = 1  {pragma}\n")
@@ -143,6 +149,64 @@ def test_main_passes_fresh_data_without_money_modules(
 ) -> None:
     root = _repo(tmp_path)
     data_file = root / ".coverage"
-    CoverageData(basename=str(data_file)).write()
+    data = CoverageData(basename=str(data_file))
+    data.add_lines({})
+    data.write()
+    assert data_file.is_file()
     monkeypatch.setenv("COVERAGE_FILE", str(data_file))
     assert main(root, [root / "src"]) == 0
+
+
+def test_main_rejects_a_missing_data_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path)
+    monkeypatch.delenv("COVERAGE_FILE", raising=False)
+    assert main(root, [root / "src"]) == 1
+
+
+def test_the_money_modules_are_ledger_budget_and_admin() -> None:
+    assert MONEY_MODULES == ("ledger", "budget", "admin")
+
+
+@pytest.mark.parametrize("name", MONEY_MODULES)
+def test_a_single_file_money_module_is_checked(tmp_path: Path, name: str) -> None:
+    package = tmp_path / "freelunch"
+    package.mkdir()
+    module = package / f"{name}.py"
+    module.write_text(LEDGER, encoding="utf-8")
+    data_file = tmp_path / ".coverage"
+    data = CoverageData(basename=str(data_file))
+    data.add_lines({str(module): [1, 2]})
+    data.write()
+    assert _check(package, data_file) == [f"{name}: 66.67% covered, 100% required"]
+
+
+def test_one_missed_line_in_two_hundred_fails(tmp_path: Path) -> None:
+    package = _package(tmp_path, "".join(f"x{n} = {n}\n" for n in range(200)))
+    failures = _check(package, _record(tmp_path, package, list(range(1, 200))))
+    assert failures == ["ledger: 99.50% covered, 100% required"]
+
+
+def test_an_undecodable_money_file_fails(tmp_path: Path) -> None:
+    package = _package(tmp_path, LEDGER)
+    (package / "ledger" / "bad.py").write_bytes(b"x = '\xff'\n")
+    failures = _check(package, _record(tmp_path, package, [1, 2, 3]))
+    assert failures[0].startswith("bad.py in ledger: cannot be read")
+
+
+def test_a_pragma_in_a_nested_module_needs_a_reason(tmp_path: Path) -> None:
+    package = _package(tmp_path, LEDGER)
+    (package / "agent").mkdir()
+    (package / "agent" / "loop.py").write_text("x = 1  # pragma: no cover\n", encoding="utf-8")
+    assert _check(package, _record(tmp_path, package, [1, 2, 3])) == [
+        "agent/loop.py:1: pragma needs a reason"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("reason", "passes"), [("_", False), ("7", True), ("nur unter Windows", True), ("Ü", True)]
+)
+def test_a_reason_needs_a_letter_or_digit(tmp_path: Path, reason: str, passes: bool) -> None:
+    package = _package(tmp_path, LEDGER)
+    _other_module(package, f"x = 1  # pragma: no cover {reason}\n")
+    failures = _check(package, _record(tmp_path, package, [1, 2, 3]))
+    assert failures == ([] if passes else ["llm.py:1: pragma needs a reason"])

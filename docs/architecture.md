@@ -40,7 +40,7 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Remaining time | `budget` refuses a call whose full timeout does not fit in the remaining run time. |
 | Import test | `tests/test_imports.py` finds every module in `src/freelunch/` and checks its imports against this table. |
 | New modules | A module missing from this table fails the import test. |
-| Dynamic imports | Code in `src/freelunch/` never uses `importlib`, `__import__`, or a bare `import freelunch`. |
+| Dynamic imports | Code in `src/freelunch/` never uses `importlib`, `runpy`, `pkgutil`, `builtins`, `__import__`, `__builtins__`, `exec`, `eval`, `sys.modules`, or a bare `import freelunch`. |
 | Package root | `src/freelunch/__init__.py` imports no project module. |
 
 ### Protected paths
