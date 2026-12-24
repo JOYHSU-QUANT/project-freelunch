@@ -35,7 +35,7 @@ for modules, model calls, and errors.
 | Open reservation | A reservation stays open until a settlement with the same call ID exists. |
 | Call period | Settlements and their corrections use the reservation's UTC day and month, whenever they are written. |
 | Other periods | Other entries store the months they cover. |
-| Corrections | Append a signed difference that references the original entry and counts in the same months. |
+| Corrections | Append a signed difference that references the original entry and counts in the same months. A zero difference is valid only when it names an unrecorded-cost line. |
 | Correctable entries | Only settlements, other costs, income, and refunds can be corrected. |
 | Wrong correction | Append another correction to the original entry. |
 | Stop | The latest stop or resume controls the stop. |
@@ -44,6 +44,7 @@ for modules, model calls, and errors.
 | Reasons | Stop, block, resume, and lift require a reason. |
 | Overrun block | Record the call ID, reservation, and actual cost with the reason. |
 | Run lock | Resume and lift require it, but stop never does. |
+| Admin lock | Every `admin` write, stop included, takes `<name>.db.admin-lock` without waiting, so only one `admin` command writes at a time. A run never takes it, so stop works while the agent runs. |
 
 ## Storage rules
 
@@ -58,17 +59,16 @@ for modules, model calls, and errors.
 | File name | Require a `.db` suffix, covered by git ignore and pre-commit. |
 | Location | Keep ledgers in `data/` under the working directory, so humans run `admin` from the repo root, where git ignores the folder. Only `admin` create makes the folder. |
 | Ledger names | 1 to 64 lowercase letters, digits, `_`, and `-`, starting with a letter or digit, and never a Windows device name: `con`, `prn`, `aux`, `nul`, `com0` to `com9`, or `lpt0` to `lpt9`. So one ledger's name never matches another's temporary or archive name. |
-| Final names | The ledger `<name>.db`, its SQLite companion files, its unrecorded-cost file `<name>.db.unrecorded`, and its run lock `<name>.db.lock`. |
+| Final names | The ledger `<name>.db`, its SQLite companion files, its unrecorded-cost file `<name>.db.unrecorded`, its run lock `<name>.db.lock`, and its admin lock `<name>.db.admin-lock`. |
 | Name timestamps | `YYYYMMDDTHHMMSSffffffZ` in UTC from the injected clock, e.g. `20261224T031500123456Z`, because Windows forbids `:` in file names. One attempt uses one timestamp for every file it names. |
 | Temporary name | `<name>.db.tmp-<timestamp>`, plus SQLite's own companion suffixes. |
-| Archive names | `<name>.db.archive-<timestamp>` followed by the archived file's suffix after `<name>.db`, e.g. `x.db.archive-<timestamp>`, `x.db.archive-<timestamp>-wal`, and `x.db.archive-<timestamp>.unrecorded`. The lock file is never archived. |
+| Archive names | `<name>.db.archive-<timestamp>` followed by the archived file's suffix after `<name>.db`, e.g. `x.db.archive-<timestamp>`, `x.db.archive-<timestamp>-wal`, and `x.db.archive-<timestamp>.unrecorded`. Lock files are never archived. |
 | No overwrite | Create temporary files exclusively. Move a file only under the run lock, after checking that the target is absent, with one atomic `os.rename`; only `admin` creates these names, and only under the lock. A collision refuses the attempt; never add a counter. |
 | Startup names | Startup checks only the exact final paths of the ledger and its unrecorded-cost file. |
-| Create names | Create refuses on the files listed under [create or restore](#create-or-restore), lists leftover temporary files and continues, and never counts the lock file. |
+| Create names | Create refuses on the files listed under [create or restore](#create-or-restore), lists leftover temporary files and continues, and never counts a lock file. |
 | Repair names | Repair reads only the final unrecorded-cost file. |
-| Replace and restore names | They refuse if any name with the attempt's timestamp exists before the attempt creates it, list leftover temporary files of earlier attempts and continue, archive the ledger, its SQLite companion files, and its unrecorded-cost file but never the lock file, and read archived unrecorded-cost files for opening spend. |
-| Install check | Immediately before and after moving the prepared ledger to its final name, require that no SQLite companion file exists at a final name. A failure before the move refuses the attempt. A failure after it leaves the new ledger stopped and blocked at its final name, and `admin` refuses opening spend until the human reruns replace, which archives the new ledger with the stray file. |
-| Stop during replace | Stop skips the run lock, so a stop made during a replace or restore may land in the archived ledger. The new ledger starts stopped, so the control survives. Run no other `admin` command during a replace or restore; `admin` prints this when one starts. |
+| Replace and restore names | They refuse if any name with the attempt's timestamp exists before the attempt creates it, list leftover temporary files of earlier attempts and continue, archive the ledger, its SQLite companion files, and its unrecorded-cost file but never a lock file, and read archived unrecorded-cost files for opening spend. |
+| Install check | Immediately before moving the prepared ledger to its final name, require that no SQLite companion file exists at a final name, and refuse the attempt otherwise. The admin lock keeps every other writer out, so a companion file there can only come from an earlier crash. |
 | Clock in tests | A test that repeats an attempt advances the controlled clock, so each attempt gets new names. |
 | Unreadable | A missing file, table, trigger, first entry, test/live mark, or schema version makes the ledger unreadable and never means zero spending. |
 | Time format | Use timezone-aware datetimes and one UTC ISO 8601 text format with microseconds. |
@@ -106,13 +106,14 @@ flowchart TD
 |---|---|
 | Who | Only `admin` creates, replaces, or restores a ledger. |
 | Run lock | Hold it until the ledger has its final name. |
+| Admin lock | Hold it for the whole command, so a stop during a create, replace, or restore refuses at once and says the new ledger starts stopped. |
 | Manual copies | Never copy a backup into place by hand. |
 | Create | Refuse if a ledger, SQLite companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
 | Replace or restore | Use a separate explicit command whenever old or archived files exist. |
 | Test/live mark | Replacing or restoring keeps the old or archived ledger's mark. |
 | Live after test | Create the live ledger under a new name, because a ledger name keeps its mark. |
 | Unreadable old mark | A human must state the mark explicitly. |
-| Archive | Include the old ledger, its SQLite companion files, and its unrecorded-cost file, moved in that order. The ledger goes first, so a failed or interrupted move leaves no ledger at the final name, which prevents a run. |
+| Archive | Include the old ledger, its SQLite companion files, and its unrecorded-cost file, moved in that order. A readable old ledger is first checkpointed and closed, so no committed entry stays only in a companion file. The ledger goes first, so a failed or interrupted move leaves no ledger at the final name, which prevents a run. |
 | Names | Git must ignore the temporary and archive names. |
 | Unique names | Every attempt uses new temporary and archive names. |
 | Leftover temporary file | Leave it in place and never reuse it. |

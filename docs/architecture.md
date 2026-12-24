@@ -32,9 +32,9 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Show first | A command run without its amounts or other inputs shows what it would use, including the UTC date, and exits without writing. |
 | Confirmation | Except for stop, `admin` shows the entry and the UTC date, and for opening spend each amount before and after it was raised, then writes only if the human types exactly `yes`. Anything else, or the end of input, writes nothing and exits with an error. |
 | Terminal | Except for stop, `admin` refuses to write unless stdin and stdout are an interactive terminal. This guards against piped input by mistake; a pseudo-terminal gets past it, so [process isolation](#process-isolation) is the real boundary. Tests replace the check only through a parameter of the Python entry function, never through an environment variable, argument, or config value. |
-| Stop | Writes at once with its reason, without the run lock or a confirmation, because it is the emergency control. |
+| Stop | Writes at once with its reason, without the run lock or a confirmation, because it is the emergency control. It takes the admin lock like every `admin` write and refuses at once while another `admin` command holds it. |
 | Wrong folder | A missing ledger error shows the resolved path, so a stop run from the wrong folder is obvious. |
-| Run lock | `state` locks `<name>.db.lock` without waiting, with `msvcrt.locking` and `LK_NBLCK` on byte 0 on Windows and `fcntl.flock` with `LOCK_EX` and `LOCK_NB` elsewhere, so a held lock refuses at once. The file stays open while the lock is held and is never deleted, moved, or archived. |
+| Locks | `state` locks `<name>.db.lock`, and `admin` writes lock `<name>.db.admin-lock`, both without waiting, with `msvcrt.locking` and `LK_NBLCK` on byte 0 on Windows and `fcntl.flock` with `LOCK_EX` and `LOCK_NB` elsewhere, so a held lock refuses at once. Each file stays open while its lock is held and is never deleted, moved, or archived. |
 | Other entries | `admin` records every entry that `budget` does not write. |
 | Clock module | Every module may import `clock`, which imports nothing. |
 | Clock | `__main__` and `admin` each choose the clock for the modules they use. |

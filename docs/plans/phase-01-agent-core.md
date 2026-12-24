@@ -108,10 +108,11 @@ flowchart LR
 | 1c | Existing files | Create refuses when a ledger, companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
 | 1c | Controls | A block can be recorded while stopped. |
 | 1c | Interrupted creation | Opening the ledger under its final name is refused, and repeating the command succeeds despite leftover temporary files. |
-| 1c | File names | Name timestamps hold no `:`, a name collision refuses without overwriting, create lists leftover temporary files and continues, and the lock file never counts. Tests that repeat an attempt advance the clock. |
+| 1c | File names | Name timestamps hold no `:`, a name collision refuses without overwriting, create lists leftover temporary files and continues, lock files never count, and a companion file at a final name refuses the install. Tests that repeat an attempt advance the clock. |
 | 1c | Admin input | Amounts outside the ASCII pattern or above the maximum, and invalid ledger names, are rejected. Every write except stop is refused without an interactive terminal or an exact `yes`, and a command without its inputs writes nothing. |
 | 1c | Resume and lift | Both are refused before opening spend or without the run lock. |
-| 1c | Stop | It works while another process holds the run lock. |
+| 1c | Stop | It works while another process holds the run lock, and refuses at once while another `admin` command holds the admin lock. |
+| 1c | Admin lock | Two `admin` writes never run at once, and a run never takes the admin lock. |
 | 1c | Opening-spend amounts | Negative differences, a daily amount above the monthly amount, and zero totals are stored as the [ledger rules](../ledger.md#create-or-restore) require. |
 | 1c | Opening-spend conditions | It is refused without the run lock, while not stopped, or if the UTC day changes. |
 | 2 | Approved models | Unapproved models are rejected, and the fake model has a nonzero price. |
@@ -126,8 +127,8 @@ flowchart LR
 | 2 | Failed save | An unrecorded cost that cannot be saved ends the process with its call ID and amount. |
 | 3 | Crash recovery | Open reservations settle at their reserved amounts. |
 | 3 | Repair | Unrecorded costs are settled after a failed settlement. |
-| 3 | Repair reruns | Damaged and unmatched lines are handled by line number, a handled line is skipped on a later run, an identical line elsewhere in the file is not, and a duplicate line closes with a zero correction. |
-| 3 | Install check | A companion file at a final name refuses the install before the move, and after the move blocks opening spend until replace runs again. Create in 1c runs the same check. |
+| 3 | Repair reruns | Damaged and unmatched lines are handled by line number, a handled line is skipped on a later run, an identical line elsewhere in the file is not, and on a human rerun a damaged or unmatched line whose call is already settled correctly closes with a zero correction. |
+| 3 | Install check | A companion file at a final name refuses a replace or restore before the move. |
 | 3 | Archive order | An interrupted or failed archive leaves no ledger at the final name. |
 | 3 | Human entries | Other costs, income, refunds, credit purchases, and corrections are recorded in the right months. |
 | 3 | Test/live mark | Replacing or restoring cannot change it. |
