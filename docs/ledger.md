@@ -56,6 +56,11 @@ for modules, model calls, and errors.
 | Creation | Only `admin` creates a ledger. |
 | Opening the file | Opening a ledger file never creates one. |
 | File name | Require a `.db` suffix, covered by git ignore and pre-commit. |
+| Location | Keep ledgers in `data/` at the repo root by default, which git ignores. |
+| Final names | The ledger `<name>.db`, its SQLite companion files, its unrecorded-cost file `<name>.db.unrecorded`, and its run lock `<name>.db.lock`. |
+| Temporary name | `<name>.db.tmp-<UTC timestamp>` |
+| Archive names | `<name>.db.archive-<UTC timestamp>`, followed by the archived file's own suffix after `<name>.db`. |
+| Name checks | Startup matches only the final names. Create, replace, restore, and repair also look for temporary and archive names. |
 | Unreadable | A missing file, table, trigger, first entry, test/live mark, or schema version makes the ledger unreadable and never means zero spending. |
 | Time format | Use timezone-aware datetimes and one UTC ISO 8601 text format with microseconds. |
 | Write time | Read each entry's write time inside the transaction and reject a time earlier than the latest entry. |
