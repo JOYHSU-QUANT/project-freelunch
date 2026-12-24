@@ -108,8 +108,8 @@ flowchart LR
 | 1c | Existing files | Create refuses when a ledger, companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
 | 1c | Controls | A block can be recorded while stopped. |
 | 1c | Interrupted creation | Opening the ledger under its final name is refused, and repeating the command succeeds despite leftover temporary files. |
-| 1c | File names | Name timestamps hold no `:`, a name collision refuses without overwriting, and create ignores the lock file and leftover temporary files. |
-| 1c | Admin input | Amounts with more than six decimal places, negative values, exponents, or non-finite values are rejected. Every write except stop is refused without an interactive terminal or an exact `yes`, and a command without its inputs writes nothing. |
+| 1c | File names | Name timestamps hold no `:`, a name collision refuses without overwriting, create lists leftover temporary files and continues, and the lock file never counts. Tests that repeat an attempt advance the clock. |
+| 1c | Admin input | Amounts outside the ASCII pattern or above the maximum, and invalid ledger names, are rejected. Every write except stop is refused without an interactive terminal or an exact `yes`, and a command without its inputs writes nothing. |
 | 1c | Resume and lift | Both are refused before opening spend or without the run lock. |
 | 1c | Stop | It works while another process holds the run lock. |
 | 1c | Opening-spend amounts | Negative differences, a daily amount above the monthly amount, and zero totals are stored as the [ledger rules](../ledger.md#create-or-restore) require. |

@@ -27,11 +27,13 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Agent restrictions | `agent` cannot write the ledger, change limits, lift controls, supply a time, or record income. |
 | Admin commands | `admin` creates, replaces, or restores the ledger, stops, resumes, blocks, lifts blocks, and settles unrecorded costs with any required block. |
 | Admin interface | A human runs `python -m freelunch.admin <command> <ledger name>` from the repo root and gives every input as an argument. Every command needs an explicit ledger name. |
-| Amounts | Humans type USD as decimal text, e.g. `--month-total-usd 12.34`. `admin` parses it directly as `Decimal`, converts it exactly to micro-USD, and never rounds it. It rejects more than six decimal places, negative values, exponents, and non-finite values. |
+| Amounts | Humans type USD as ASCII decimal text matching `[0-9]+(\.[0-9]{1,6})?`, e.g. `--month-total-usd 12.34`, at most US$1,000,000. `admin` converts it exactly to micro-USD through `Decimal` and never rounds it. |
+| Corrections | Humans type the corrected amount, never a signed difference, and `admin` computes the difference. |
 | Show first | A command run without its amounts or other inputs shows what it would use, including the UTC date, and exits without writing. |
 | Confirmation | Except for stop, `admin` shows the entry and the UTC date, and for opening spend each amount before and after it was raised, then writes only if the human types exactly `yes`. Anything else, or the end of input, writes nothing and exits with an error. |
-| Terminal | Except for stop, `admin` refuses to write unless stdin and stdout are an interactive terminal, so a program cannot answer for a human. Tests replace the terminal check. |
+| Terminal | Except for stop, `admin` refuses to write unless stdin and stdout are an interactive terminal. This guards against piped input by mistake; a pseudo-terminal gets past it, so [process isolation](#process-isolation) is the real boundary. Tests replace the check only through a parameter of the Python entry function, never through an environment variable, argument, or config value. |
 | Stop | Writes at once with its reason, without the run lock or a confirmation, because it is the emergency control. |
+| Wrong folder | A missing ledger error shows the resolved path, so a stop run from the wrong folder is obvious. |
 | Run lock | `state` locks `<name>.db.lock` without waiting, with `msvcrt.locking` and `LK_NBLCK` on byte 0 on Windows and `fcntl.flock` with `LOCK_EX` and `LOCK_NB` elsewhere, so a held lock refuses at once. The file stays open while the lock is held and is never deleted, moved, or archived. |
 | Other entries | `admin` records every entry that `budget` does not write. |
 | Clock module | Every module may import `clock`, which imports nothing. |
