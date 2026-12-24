@@ -67,8 +67,9 @@ tell the user.
 
 ### 6. Tests
 
-`uv run pytest -q -rs --cov`, then `uv run python tools/check_coverage.py`, as in CI. If
-anything fails, including a coverage threshold, paste the output and **stop**. List every
+`uv run pytest -q -rs --cov --junitxml=.pytest-results.xml`, then
+`uv run python -m tools.check_skips` and `uv run python -m tools.check_coverage`, as in CI.
+If anything fails, including a coverage threshold or a skip check, paste the output and **stop**. List every
 skipped test in the report. If the project has no
 tests yet, say "no tests to run"; do not report it as a pass.
 
@@ -141,5 +142,6 @@ diff with gitleaks. If it blocks the commit:
 6. Skip the docs audit and the PR description.
 7. Run the security check and commit as in steps 8 and 9. Neither may be skipped.
 
-**Exit round**: run the intermediate round's steps, plus the full test suite, update outdated
-docs directly, and write a PR description covering the **whole branch diff**.
+**Exit round**: run the intermediate round's steps, plus the full test suite and both checks
+exactly as in step 6, update outdated docs directly, and write a PR description covering the
+**whole branch diff**.

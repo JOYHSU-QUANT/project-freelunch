@@ -41,6 +41,7 @@ htmlcov/
 .tox/
 .nox/
 .coverage
+.pytest-results.xml
 .coverage.*
 .cache
 nosetests.xml

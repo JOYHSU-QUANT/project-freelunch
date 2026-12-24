@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import NetworkBlockedError
+from tests.conftest import NetworkBlockedError, pin_coverage_file, remove_unwritten_reports
 
 # 192.0.2.1 is reserved for documentation (RFC 5737), so it is never a real server.
 UNROUTABLE = "192.0.2.1"
@@ -114,3 +114,39 @@ def test_coverage_data_file_is_pinned_to_the_repo_root(pytestconfig: pytest.Conf
     data_file = Path(os.environ["COVERAGE_FILE"])
     assert data_file.is_absolute()
     assert data_file.parent == pytestconfig.rootpath
+
+
+def test_an_existing_coverage_data_file_setting_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COVERAGE_FILE", "elsewhere/.coverage")
+    pin_coverage_file(tmp_path)
+    assert os.environ["COVERAGE_FILE"] == str(tmp_path / ".coverage")
+
+
+def _reports(root: Path) -> tuple[Path, Path]:
+    junit, data = root / ".pytest-results.xml", root / ".coverage"
+    junit.write_text("", encoding="utf-8")
+    data.write_text("", encoding="utf-8")
+    return junit, data
+
+
+def test_a_run_that_writes_no_reports_removes_the_old_ones(tmp_path: Path) -> None:
+    junit, data = _reports(tmp_path)
+    remove_unwritten_reports(tmp_path, None, coverage=False)
+    assert not junit.exists()
+    assert not data.exists()
+
+
+def test_a_run_writing_its_junit_report_elsewhere_removes_the_old_one(tmp_path: Path) -> None:
+    junit, data = _reports(tmp_path)
+    remove_unwritten_reports(tmp_path, str(tmp_path / "other.xml"), coverage=True)
+    assert not junit.exists()
+    assert data.exists()
+
+
+def test_a_run_that_rewrites_both_reports_keeps_them(tmp_path: Path) -> None:
+    junit, data = _reports(tmp_path)
+    remove_unwritten_reports(tmp_path, str(junit), coverage=True)
+    assert junit.exists()
+    assert data.exists()

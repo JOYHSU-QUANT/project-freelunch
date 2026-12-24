@@ -43,9 +43,11 @@ jobs:
       - name: Install gitleaks for the pre-commit hook tests
         uses: ./.github/actions/install-gitleaks
       - name: Tests
-        run: uv run --no-sync pytest -q -rs --cov
+        run: uv run --no-sync pytest -q -rs --cov --junitxml=.pytest-results.xml
+      - name: Allowed skips
+        run: uv run --no-sync python -m tools.check_skips
       - name: Money module coverage
-        run: uv run --no-sync python tools/check_coverage.py
+        run: uv run --no-sync python -m tools.check_coverage
 
   # Branch protection requires this name, so it passes only if every platform passed.
   result:

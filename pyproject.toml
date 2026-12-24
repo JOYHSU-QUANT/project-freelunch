@@ -31,6 +31,8 @@ files = ["src", "tests", "tools"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "--strict-markers"
+# An unexpected pass of an xfail test fails the run. xfail itself is not allowed (docs/testing.md).
+xfail_strict = true
 
 # Thresholds are in docs/testing.md. CI runs pytest with --cov.
 [tool.coverage.run]

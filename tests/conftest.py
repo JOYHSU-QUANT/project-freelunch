@@ -81,14 +81,32 @@ def _install_network_guard(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(socket, name, _guard_lookup(getattr(socket, name)))
 
 
+def pin_coverage_file(rootpath: Path) -> None:
+    """Point coverage at the repo root, replacing any value already set."""
+    # Coverage resolves a relative data file against each process's working directory,
+    # so spawned workers in a test's temporary directory would write data that is never
+    # combined. Pin it to the repo root before any test changes directory.
+    os.environ["COVERAGE_FILE"] = str(rootpath / ".coverage")
+
+
+def remove_unwritten_reports(rootpath: Path, junit: str | None, coverage: bool) -> None:
+    """Delete each report this run will not rewrite, so the checks never read an old one."""
+    if junit is None or Path(junit).resolve() != (rootpath / ".pytest-results.xml").resolve():
+        (rootpath / ".pytest-results.xml").unlink(missing_ok=True)
+    if not coverage:
+        (rootpath / ".coverage").unlink(missing_ok=True)
+
+
 _session_patch = pytest.MonkeyPatch()
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    # Coverage resolves a relative data file against each process's working directory,
-    # so spawned workers in a test's temporary directory would write data that is never
-    # combined. Pin it to the repo root before any test changes directory.
-    os.environ["COVERAGE_FILE"] = str(config.rootpath / ".coverage")
+    pin_coverage_file(config.rootpath)
+    remove_unwritten_reports(
+        config.rootpath,
+        getattr(config.option, "xmlpath", None),
+        bool(getattr(config.option, "cov_source", None)) and not config.option.no_cov,
+    )
     # Installed here, not in a fixture, so collection and fixtures of every scope are guarded.
     _install_network_guard(_session_patch)
 
