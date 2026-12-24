@@ -105,7 +105,7 @@ def pytest_configure(config: pytest.Config) -> None:
     remove_unwritten_reports(
         config.rootpath,
         getattr(config.option, "xmlpath", None),
-        config.pluginmanager.has_plugin("_cov") and not config.option.no_cov,
+        bool(getattr(config.option, "cov_source", None)) and not config.option.no_cov,
     )
     # Installed here, not in a fixture, so collection and fixtures of every scope are guarded.
     _install_network_guard(_session_patch)

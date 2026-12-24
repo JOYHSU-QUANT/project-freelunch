@@ -63,12 +63,13 @@ defines how to write and run tests.
 | Missing platform feature | A test may skip on a platform that lacks the feature, such as `socket.sendmsg` on Windows. |
 | Other skips | Not allowed. |
 | Expected failures | `xfail` counts as a skip, so it is not allowed, and `xfail_strict` fails an unexpected pass. |
-| Hidden tests | Code in `tests/` never uses `xfail`, `collect_ignore`, `collect_ignore_glob`, `pytest_collection_modifyitems`, `pytest_ignore_collect`, `pytest_deselected`, `pytest_pyfunc_call`, `pytest_runtest_protocol`, `pytest_runtest_setup`, `pytest_runtest_call`, or `pytest_runtest_makereport`, which keep a test out of the report or can pass it without running it. The skip check fails on any of them. |
+| Hidden tests | Code in `tests/` and `src/` never uses `xfail`, `collect_ignore`, `collect_ignore_glob`, `pytest_collection_modifyitems`, `pytest_ignore_collect`, `pytest_deselected`, `pytest_pyfunc_call`, `pytest_runtest_protocol`, `pytest_runtest_setup`, `pytest_runtest_call`, `pytest_runtest_makereport`, `pytest_runtest_logreport`, `pytest_report_teststatus`, `pytest_plugins`, `pluginmanager`, or `hookimpl`, which keep a test out of the report, load a plugin, or can pass a test without running it. `src/` counts because a test module can load any module it imports as a plugin. The skip check fails on any of them. |
+| Known limit | The scan reads names as written, so a hook whose name is built at run time, e.g. `globals()["pytest_" + name]`, gets past it. Review every change to `tests/` and `src/` for code that builds names or changes how pytest runs. |
 | Collection skips | Skipping a whole module, e.g. with `pytest.importorskip`, is not allowed. |
 | Skip check | `tools/check_skips.py` reads pytest's junit report after the run and fails on any skip these rules do not allow, any failed test, or a report with no tests. |
 | Every test reported | The skip check also fails if a test function in `tests/` is missing from the report, or the report names one that no longer exists, so a hidden test or a partial run fails. |
 | Test definitions | Define each test with `def` at module level or directly in a `Test*` class, never by assignment, import, inheritance, nesting, or inside an `if`, so the check finds it. |
-| pytest options | `tests/test_skips.py` pins the pytest settings and CI's pytest command, and rejects `pytest.ini`, `.pytest.ini`, `tox.ini`, `setup.cfg`, a root `conftest.py`, and `PYTEST_` variables in workflows, so no option can select or ignore tests. |
+| pytest options | `tests/test_skips.py` pins the pytest settings and CI's pytest command. It rejects `pytest.ini`, `.pytest.ini`, `pytest.toml`, `.pytest.toml`, `tox.ini`, `setup.cfg`, `.coveragerc`, and a root `conftest.py`, which pytest or coverage read in place of `pyproject.toml`, and `PYTEST_` and `COVERAGE_` variables or a `CI` value in workflows. |
 | Separate process | The check runs outside pytest, so a test cannot change the result it reads. |
 | Old reports | A pytest run deletes each report it will not rewrite, so the checks read only the last run's. |
 | Order | Run the commands below in order and stop at the first failure. The coverage check does not read the junit report, so it counts only after pytest and the skip check pass. |
@@ -94,7 +95,8 @@ defines how to write and run tests.
 | Money pragma check | `tools/check_coverage.py` searches the whole text of each money module file, strings included, as coverage does. |
 | Other pragma check | Outside money modules, it reads pragmas from comments only. |
 | Money module files | Every file in a money module must have coverage data, even if no test imports it. |
-| Fresh data | Both checks fail if their report is missing, or if anything the tests read changed after it was written: `src/`, `tests/`, `tools/`, `.github/`, `.githooks/`, `.claude/hooks/`, `docs/architecture.md`, `pyproject.toml`, `uv.lock`, or `.gitleaks.toml`. |
+| Fresh data | Both checks fail if their report is missing, or if anything the tests read changed after it was written: `src/`, `tests/`, `tools/`, `.github/`, `.githooks/`, `.claude/hooks/`, `docs/architecture.md`, `pyproject.toml`, `uv.lock`, `.gitleaks.toml`, or a root config file from the row above. A folder counts as changed when a file in it is added, deleted, or renamed. |
+| Branch data | The coverage check fails if the data measured any file but holds no branch data, as when another config turns `branch = true` off. |
 | Other pragmas | Each needs a worded reason after it in the same comment, e.g. `# pragma: no cover - Windows only`. |
 | Child processes | Coverage includes subprocesses and `multiprocessing` workers. |
 | Crash paths | A child ended with `os._exit` saves no coverage, so cover the same code in-process too. |

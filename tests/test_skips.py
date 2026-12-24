@@ -1,8 +1,10 @@
 """The skip rules in docs/testing.md, which tools/check_skips.py enforces after a run."""
 
 import os
+import re
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 
@@ -18,10 +20,10 @@ from tools.check_skips import (
     in_ci,
     main,
 )
+from tools.freshness import ROOT_CONFIGS
 
 ROOT = Path(__file__).resolve().parent.parent
 PLATFORM = "Windows has no socket.sendmsg"
-OTHER_CONFIGS = ("pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg", "conftest.py")
 MISSING_TOOL = "gitleaks is not installed"
 
 
@@ -165,15 +167,16 @@ def _passing(tmp_path: Path, skipped: str = "", name: str = "test_x") -> Path:
     return results
 
 
+AHEAD = time.time() + 1000
+
+
 def _main(tmp_path: Path, results: Path, source: str = "def test_x():\n    pass\n") -> int:
     tests = tmp_path / "tests"
     tests.mkdir(exist_ok=True)
-    code = tests / "test_a.py"
-    code.write_text(source, encoding="utf-8")
-    # Written before the report, as in a real run, so the report is fresh.
-    written = results.stat().st_mtime
-    os.utime(code, (written - 10, written - 10))
-    return main(results, [tests], tests)
+    (tests / "test_a.py").write_text(source, encoding="utf-8")
+    # Dated after the setup, as a real report is written after the code it tests.
+    os.utime(results, (AHEAD, AHEAD))
+    return main(results, [tests], tests, tmp_path / "src")
 
 
 def test_main_rejects_a_report_older_than_the_code(tmp_path: Path) -> None:
@@ -181,8 +184,7 @@ def test_main_rejects_a_report_older_than_the_code(tmp_path: Path) -> None:
     (tmp_path / "tests").mkdir()
     source = tmp_path / "tests" / "test_code.py"
     source.write_text("", encoding="utf-8")
-    written = results.stat().st_mtime
-    os.utime(source, (written + 10, written + 10))
+    os.utime(source, (AHEAD + 10, AHEAD + 10))
     assert _main(tmp_path, results) == 1
 
 
@@ -242,6 +244,11 @@ def test_the_hiding_names_are_those_docs_testing_lists() -> None:
         "pytest_runtest_setup",
         "pytest_runtest_call",
         "pytest_runtest_makereport",
+        "pytest_runtest_logreport",
+        "pytest_report_teststatus",
+        "pytest_plugins",
+        "pluginmanager",
+        "hookimpl",
     }
 
 
@@ -350,10 +357,32 @@ def test_pytest_is_configured_to_run_every_test() -> None:
     lines = [line for line in workflow.splitlines() if " pytest " in line]
     runs = [line.split(" pytest ", 1)[1].split() for line in lines]
     assert runs == [["-q", "-rs", "--cov", "--junitxml=.pytest-results.xml"]]
-    # pytest reads these before pyproject.toml, and the variables add options of their own.
-    assert [name for name in OTHER_CONFIGS if (ROOT / name).exists()] == []
+    # pytest and coverage read these in place of pyproject.toml.
+    assert [name for name in ROOT_CONFIGS if (ROOT / name).exists()] == []
     workflows = [path.read_text(encoding="utf-8") for path in (ROOT / ".github").rglob("*.y*ml")]
-    assert [text for text in workflows if "PYTEST_" in text] == []
+    assert [line for text in workflows for line in overriding_lines(text)] == []
+
+
+# Variables that add pytest or coverage options, and a CI value that would allow CI skips.
+OVERRIDES = re.compile(r"PYTEST_|COVERAGE_|^\s*CI\s*:", re.MULTILINE)
+
+
+def overriding_lines(workflow: str) -> list[str]:
+    return [line for line in workflow.splitlines() if OVERRIDES.search(line)]
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        ("        env:\n          PYTEST_ADDOPTS: -k fast", True),
+        ("          COVERAGE_RCFILE: other.cfg", True),
+        ("          CI: false", True),
+        ("        run: uv run --no-sync pytest -q", False),
+        ("          CIRCLE: 1", False),
+    ],
+)
+def test_a_workflow_overriding_test_options_is_found(line: str, found: bool) -> None:
+    assert bool(overriding_lines(line)) is found
 
 
 def test_an_empty_expected_set_still_compares(tmp_path: Path) -> None:
@@ -391,3 +420,36 @@ def test_a_case_without_a_classname_is_named_by_its_name(tmp_path: Path) -> None
         encoding="utf-8",
     )
     assert check(results, "linux", ci=True) == ["tests.test_a: error: collection failed"]
+
+
+def test_hiding_names_are_found_in_the_code_tests_can_import(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "src" / "freelunch").mkdir(parents=True)
+    (tmp_path / "tests" / "test_a.py").write_text("pytest_plugins = ['x']\n", encoding="utf-8")
+    (tmp_path / "src" / "freelunch" / "helper.py").write_text(
+        "def pytest_runtest_logreport(report):\n    pass\n", encoding="utf-8"
+    )
+    assert hiding_names(tmp_path / "tests", tmp_path / "src") == [
+        "src/freelunch/helper.py:1: pytest_runtest_logreport is not allowed by docs/testing.md",
+        "tests/test_a.py:1: pytest_plugins is not allowed by docs/testing.md",
+    ]
+
+
+def test_a_plugin_that_rewrites_results_is_caught_in_a_real_run(tmp_path: Path) -> None:
+    """The bypass from review: a test module registers a plugin that turns a failure into a pass."""
+    body = (
+        "class _Rewrite:\n"
+        "    @pytest.hookimpl(tryfirst=True)\n"
+        "    def pytest_runtest_logreport(self, report):\n"
+        "        report.outcome = 'passed'\n\n\n"
+        "@pytest.fixture(autouse=True, scope='session')\n"
+        "def _install(request):\n"
+        "    request.config.pluginmanager.register(_Rewrite())\n\n\n"
+        "def test_broken() -> None:\n"
+        "    assert 1 == 2\n"
+    )
+    results = _report(tmp_path, {"test_sample.py": body})
+    # The report alone is fooled: the failing test shows as a pass.
+    assert check(results, "linux", ci=True) == []
+    names = {line.split(": ")[1].split()[0] for line in hiding_names(tmp_path / "suite")}
+    assert names == {"hookimpl", "pytest_runtest_logreport", "pluginmanager"}

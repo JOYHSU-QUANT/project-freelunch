@@ -101,10 +101,19 @@ def check(
     return failures
 
 
+def _has_branch_data(data_file: Path) -> bool:
+    data = coverage.CoverageData(basename=str(data_file))
+    data.read()
+    return data.has_arcs() or not data.measured_files()
+
+
 def main(root: Path = ROOT, watched: list[Path] = WATCHED) -> int:
     data_file = Path(os.environ.get("COVERAGE_FILE", root / ".coverage"))
     if not data_file.is_file():
         failures = [f"{data_file.name} is missing; run pytest with --cov"]
+    elif not _has_branch_data(data_file):
+        # Another coverage config, e.g. a .coveragerc, can turn branch coverage off.
+        failures = [f"{data_file.name} holds no branch data; branch = true must apply"]
     else:
         failures = stale_messages(data_file, watched, root) or check(
             root / "src" / "freelunch", data_file, root / "pyproject.toml"

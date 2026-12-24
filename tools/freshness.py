@@ -3,6 +3,18 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# Files pytest or coverage read at the root in place of pyproject.toml. None may exist
+# (tests/test_skips.py), so adding one makes every report stale.
+ROOT_CONFIGS = (
+    "pytest.ini",
+    ".pytest.ini",
+    "pytest.toml",
+    ".pytest.toml",
+    "tox.ini",
+    "setup.cfg",
+    "conftest.py",
+    ".coveragerc",
+)
 # What a test run reads: the code, the tests, the checks, the hooks and workflows the
 # tests inspect, and their configuration.
 WATCHED = [
@@ -16,24 +28,26 @@ WATCHED = [
     ROOT / "pyproject.toml",
     ROOT / "uv.lock",
     ROOT / ".gitleaks.toml",
+    *(ROOT / name for name in ROOT_CONFIGS),
 ]
 
 
 def newer_sources(report: Path, watched: list[Path]) -> list[Path]:
-    """Files under a watched folder, or listed, changed after the report was written.
+    """Watched files and folders changed after the report was written.
 
-    Bytecode caches do not count: running a check writes them after the report.
+    A folder changes when a file in it is added, deleted, or renamed, so those count too.
+    Bytecode caches do not: running a check writes them after the report.
     """
     if not report.is_file():
         return []
     written = report.stat().st_mtime
-    files = [
+    paths = [
         path
         for entry in watched
-        for path in (entry.rglob("*") if entry.is_dir() else [entry])
-        if path.is_file() and "__pycache__" not in path.parts
+        for path in ([entry, *entry.rglob("*")] if entry.is_dir() else [entry])
+        if path.exists() and "__pycache__" not in path.parts
     ]
-    return sorted(path for path in files if path.stat().st_mtime > written)
+    return sorted(path for path in paths if path.stat().st_mtime > written)
 
 
 def stale_messages(report: Path, watched: list[Path], root: Path = ROOT) -> list[str]:

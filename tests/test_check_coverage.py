@@ -2,6 +2,7 @@
 
 import io
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -153,8 +154,35 @@ def test_main_passes_fresh_data_without_money_modules(
     data.add_lines({})
     data.write()
     assert data_file.is_file()
+    _date_ahead(data_file)
     monkeypatch.setenv("COVERAGE_FILE", str(data_file))
     assert main(root, [root / "src"]) == 0
+
+
+def _date_ahead(path: Path) -> None:
+    """Date a report after the setup, as a real one is written after the code it measures."""
+    ahead = time.time() + 1000
+    os.utime(path, (ahead, ahead))
+
+
+@pytest.mark.parametrize(("arcs", "expected"), [(False, 1), (True, 0)])
+def test_main_rejects_measured_data_without_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arcs: bool, expected: int
+) -> None:
+    # e.g. a .coveragerc that turns `branch = true` off.
+    root = _repo(tmp_path)
+    module = root / "src" / "freelunch" / "llm.py"
+    module.write_text("x = 1\n", encoding="utf-8")
+    data_file = root / ".coverage"
+    data = CoverageData(basename=str(data_file))
+    if arcs:
+        data.add_arcs({str(module): [(-1, 1), (1, -1)]})
+    else:
+        data.add_lines({str(module): [1]})
+    data.write()
+    _date_ahead(data_file)
+    monkeypatch.setenv("COVERAGE_FILE", str(data_file))
+    assert main(root, [root / "src"]) == expected
 
 
 def test_main_rejects_a_missing_data_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

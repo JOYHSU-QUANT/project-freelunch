@@ -17,6 +17,7 @@ from tools.freshness import ROOT, WATCHED, stale_messages
 
 RESULTS = ROOT / ".pytest-results.xml"
 TESTS = ROOT / "tests"
+SRC = ROOT / "src"
 # Names that keep a test out of the report instead of skipping it, mark an expected
 # failure, which passes unseen when it is not strict, or replace how a test runs, which can
 # report a pass without running it.
@@ -33,6 +34,11 @@ HIDING = frozenset(
         "pytest_runtest_setup",
         "pytest_runtest_call",
         "pytest_runtest_makereport",
+        "pytest_runtest_logreport",
+        "pytest_report_teststatus",
+        "pytest_plugins",
+        "pluginmanager",
+        "hookimpl",
     }
 )
 # Long lists bury the cause, e.g. a partial run that leaves out most tests.
@@ -150,11 +156,17 @@ def _listed(tests: list[str], problem: str) -> list[str]:
     ]
 
 
-def hiding_names(tests: Path) -> list[str]:
-    """Code in the tests that uses a name from HIDING; strings and comments do not count."""
+def hiding_names(*folders: Path) -> list[str]:
+    """Code that uses a name from HIDING; strings and comments do not count.
+
+    A test module can load any importable module as a plugin, so the code it can import
+    is scanned too, not only the tests.
+    """
     found = []
-    for path in sorted(tests.rglob("*.py")):
-        name = path.relative_to(tests.parent).as_posix()
+    for path in sorted(path for folder in folders for path in folder.rglob("*.py")):
+        name = next(
+            path.relative_to(folder.parent) for folder in folders if path.is_relative_to(folder)
+        ).as_posix()
         try:
             with path.open("rb") as source:
                 found += [
@@ -167,8 +179,10 @@ def hiding_names(tests: Path) -> list[str]:
     return found
 
 
-def main(results: Path = RESULTS, watched: list[Path] = WATCHED, tests: Path = TESTS) -> int:
-    failures = stale_messages(results, watched) or hiding_names(tests)
+def main(
+    results: Path = RESULTS, watched: list[Path] = WATCHED, tests: Path = TESTS, src: Path = SRC
+) -> int:
+    failures = stale_messages(results, watched) or hiding_names(tests, src)
     if not failures:
         failures = check(results, sys.platform, in_ci(), defined_tests(tests))
     for failure in failures:

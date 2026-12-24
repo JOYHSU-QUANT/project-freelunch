@@ -20,6 +20,9 @@ DYNAMIC = "a dynamic import"
 # Modules and names that import or run code by name, out of sight of the table.
 DYNAMIC_MODULES = {"importlib", "runpy", "pkgutil", "builtins"}
 DYNAMIC_NAMES = {"__import__", "__builtins__", "exec", "eval"}
+# Reached as attributes, e.g. `builtins.__import__`; `exec` and `eval` only count as names,
+# so a method such as `model.eval()` is not flagged.
+DYNAMIC_ATTRIBUTES = {"__import__", "__builtins__"}
 
 
 def allowed_imports(architecture: str) -> dict[str, set[str]]:
@@ -65,15 +68,20 @@ def modules(package: Path) -> dict[str, list[Path]]:
     return found
 
 
-def _is_name(node: ast.expr, name: str) -> bool:
-    return isinstance(node, ast.Name) and node.id == name
-
-
 def imported_modules(path: Path, package: Path, top: str = "freelunch") -> set[str]:
     """The project modules a source file imports, absolute or relative."""
     here = path.relative_to(package).parts[:-1]  # the package the file is in
     found = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    # Every name `sys` is bound to, so `import sys as s; s.modules` is caught as well.
+    sys_names = {"sys"} | {
+        alias.asname
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if alias.name == "sys" and alias.asname
+    }
+    for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 names = alias.name.split(".")
@@ -85,7 +93,12 @@ def imported_modules(path: Path, package: Path, top: str = "freelunch") -> set[s
         elif isinstance(node, ast.Name) and node.id in DYNAMIC_NAMES:
             found.add(DYNAMIC)
         elif isinstance(node, ast.Attribute) and (
-            node.attr in DYNAMIC_NAMES or (node.attr == "modules" and _is_name(node.value, "sys"))
+            node.attr in DYNAMIC_ATTRIBUTES
+            or (
+                node.attr == "modules"
+                and isinstance(node.value, ast.Name)
+                and node.value.id in sys_names
+            )
         ):
             # `builtins.__import__`, `sys.modules`, and the like.
             found.add(DYNAMIC)
@@ -104,7 +117,9 @@ def imported_modules(path: Path, package: Path, top: str = "freelunch") -> set[s
                     found |= {alias.name for alias in node.names}
             elif node.module:
                 names = node.module.split(".")
-                if names[0] in DYNAMIC_MODULES:
+                if names[0] in DYNAMIC_MODULES or (
+                    node.module == "sys" and any(alias.name == "modules" for alias in node.names)
+                ):
                     found.add(DYNAMIC)
                     continue
                 if names[0] != top:
@@ -221,6 +236,9 @@ ALLOWED = {"ledger": {CLOCK}, "budget": {"ledger", CLOCK}, CLOCK: set(), "__main
         ("ledger/store.py", "import sys\nx = sys.modules['freelunch.budget']\n", DYNAMIC),
         ("ledger/store.py", "exec('import freelunch.budget')\n", DYNAMIC),
         ("ledger/store.py", "x = getattr(__builtins__, 'x')\n", DYNAMIC),
+        ("ledger/store.py", "import sys as s\nx = s.modules['freelunch.budget']\n", DYNAMIC),
+        ("ledger/store.py", "from sys import modules\n", DYNAMIC),
+        ("ledger/store.py", "import builtins as b\n", DYNAMIC),
     ],
 )
 def test_a_forbidden_import_is_reported(
@@ -238,6 +256,8 @@ def test_a_forbidden_import_is_reported(
         ("budget/gate.py", "from ..ledger import store\nfrom . import limits\n"),
         ("ledger/store.py", "from .rules import check\nimport sqlite3\n"),
         ("__main__.py", "from .budget import gate\n"),
+        # Methods that share a builtin's name are not dynamic imports.
+        ("ledger/store.py", "def f(model, sys):\n    model.eval()\n    return sys.path\n"),
     ],
 )
 def test_an_allowed_import_passes(package: Path, relative: str, source: str) -> None:
