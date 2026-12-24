@@ -57,7 +57,7 @@ for modules, model calls, and errors.
 | Opening the file | Opening a ledger file never creates one. |
 | File name | Require a `.db` suffix, covered by git ignore and pre-commit. |
 | Location | Keep ledgers in `data/` under the working directory, so humans run `admin` from the repo root, where git ignores the folder. Only `admin` create makes the folder. |
-| Ledger names | 1 to 64 lowercase letters, digits, `_`, and `-`, starting with a letter or digit, and never a Windows device name such as `con`, `nul`, `aux`, `com1`, or `lpt1`. So one ledger's name never matches another's temporary or archive name. |
+| Ledger names | 1 to 64 lowercase letters, digits, `_`, and `-`, starting with a letter or digit, and never a Windows device name: `con`, `prn`, `aux`, `nul`, `com0` to `com9`, or `lpt0` to `lpt9`. So one ledger's name never matches another's temporary or archive name. |
 | Final names | The ledger `<name>.db`, its SQLite companion files, its unrecorded-cost file `<name>.db.unrecorded`, and its run lock `<name>.db.lock`. |
 | Name timestamps | `YYYYMMDDTHHMMSSffffffZ` in UTC from the injected clock, e.g. `20261224T031500123456Z`, because Windows forbids `:` in file names. One attempt uses one timestamp for every file it names. |
 | Temporary name | `<name>.db.tmp-<timestamp>`, plus SQLite's own companion suffixes. |
@@ -66,7 +66,9 @@ for modules, model calls, and errors.
 | Startup names | Startup checks only the exact final paths of the ledger and its unrecorded-cost file. |
 | Create names | Create refuses on the files listed under [create or restore](#create-or-restore), lists leftover temporary files and continues, and never counts the lock file. |
 | Repair names | Repair reads only the final unrecorded-cost file. |
-| Replace and restore names | They archive the final names, refuse while temporary files of the same attempt's timestamp exist, and read archived unrecorded-cost files for opening spend. |
+| Replace and restore names | They refuse if any name with the attempt's timestamp exists before the attempt creates it, list leftover temporary files of earlier attempts and continue, archive the ledger, its SQLite companion files, and its unrecorded-cost file but never the lock file, and read archived unrecorded-cost files for opening spend. |
+| Install check | Immediately before and after moving the prepared ledger to its final name, require that no SQLite companion file exists at a final name, and refuse otherwise. |
+| Stop during replace | Stop skips the run lock, so a stop made during a replace or restore may land in the archived ledger. The new ledger starts stopped, so the control survives. |
 | Clock in tests | A test that repeats an attempt advances the controlled clock, so each attempt gets new names. |
 | Unreadable | A missing file, table, trigger, first entry, test/live mark, or schema version makes the ledger unreadable and never means zero spending. |
 | Time format | Use timezone-aware datetimes and one UTC ISO 8601 text format with microseconds. |
@@ -167,7 +169,7 @@ flowchart TD
     Settle --> Next
     Skip --> Next
     Human --> Input["Human reruns with call ID and correct amount"]
-    Input --> Fix["Settle open call or correct settled one"]
+    Input --> Fix["Settle open call or correct settled one, recording the line"]
     Fix --> Next
 ```
 
@@ -177,5 +179,7 @@ flowchart TD
 | Human-supplied cost | Block if the settled or corrected cost exceeds the reservation. |
 | Interruption | Skipping equal settlements makes the command safe to repeat. |
 | Completion | Remove the file only after every line is repaired. |
-| Damaged or unmatched lines | The human reruns with the call ID and correct amount for each, named by its line number. The settlement or correction records the hash of that line in its reason, so a later run skips the line. |
+| Damaged or unmatched lines | The human reruns with the call ID and correct amount for each, named by its line number. |
+| Handled lines | The settlement or correction stores the file, line number, and SHA-256 of the line's raw bytes without its newline in their own fields, never in the reason. A later run skips a line only when all three match. |
+| Duplicate lines | A line that only repeats a call already settled is closed with a zero correction that names the line. |
 | Replaced or restored ledger | Use [create or restore](#create-or-restore) instead, which archives the file and counts its costs in opening spend. |

@@ -126,6 +126,8 @@ flowchart LR
 | 2 | Failed save | An unrecorded cost that cannot be saved ends the process with its call ID and amount. |
 | 3 | Crash recovery | Open reservations settle at their reserved amounts. |
 | 3 | Repair | Unrecorded costs are settled after a failed settlement. |
+| 3 | Repair reruns | Damaged and unmatched lines are handled by line number, a handled line is skipped on a later run, an identical line elsewhere in the file is not, and a duplicate line closes with a zero correction. |
+| 3 | Install check | A companion file at a final name refuses the install, before or after the move. |
 | 3 | Human entries | Other costs, income, refunds, credit purchases, and corrections are recorded in the right months. |
 | 3 | Test/live mark | Replacing or restoring cannot change it. |
 | 3 | Replacement | An existing unrecorded-cost file is archived with the old ledger. |

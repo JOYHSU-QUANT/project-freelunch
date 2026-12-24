@@ -27,8 +27,8 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Agent restrictions | `agent` cannot write the ledger, change limits, lift controls, supply a time, or record income. |
 | Admin commands | `admin` creates, replaces, or restores the ledger, stops, resumes, blocks, lifts blocks, and settles unrecorded costs with any required block. |
 | Admin interface | A human runs `python -m freelunch.admin <command> <ledger name>` from the repo root and gives every input as an argument. Every command needs an explicit ledger name. |
-| Amounts | Humans type USD as ASCII decimal text matching `[0-9]+(\.[0-9]{1,6})?`, e.g. `--month-total-usd 12.34`, at most US$1,000,000. `admin` converts it exactly to micro-USD through `Decimal` and never rounds it. |
-| Corrections | Humans type the corrected amount, never a signed difference, and `admin` computes the difference. |
+| Amounts | Humans type USD as ASCII decimal text that fully matches `[0-9]+(\.[0-9]{1,6})?`, e.g. `--month-total-usd 12.34`, up to and including US$1,000,000. `admin` converts it exactly to micro-USD through `Decimal` and never rounds it. |
+| Corrections | Humans type the corrected amount, never a signed difference. `admin` subtracts the original entry plus all its earlier corrections. |
 | Show first | A command run without its amounts or other inputs shows what it would use, including the UTC date, and exits without writing. |
 | Confirmation | Except for stop, `admin` shows the entry and the UTC date, and for opening spend each amount before and after it was raised, then writes only if the human types exactly `yes`. Anything else, or the end of input, writes nothing and exits with an error. |
 | Terminal | Except for stop, `admin` refuses to write unless stdin and stdout are an interactive terminal. This guards against piped input by mistake; a pseudo-terminal gets past it, so [process isolation](#process-isolation) is the real boundary. Tests replace the check only through a parameter of the Python entry function, never through an environment variable, argument, or config value. |
