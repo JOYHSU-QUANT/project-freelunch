@@ -17,8 +17,9 @@ from tools.freshness import ROOT, WATCHED, stale_messages
 
 RESULTS = ROOT / ".pytest-results.xml"
 TESTS = ROOT / "tests"
-# Names that keep a test out of the report instead of skipping it, or that mark an
-# expected failure, which passes unseen when it is not strict.
+# Names that keep a test out of the report instead of skipping it, mark an expected
+# failure, which passes unseen when it is not strict, or replace how a test runs, which can
+# report a pass without running it.
 HIDING = frozenset(
     {
         "xfail",
@@ -27,8 +28,15 @@ HIDING = frozenset(
         "pytest_collection_modifyitems",
         "pytest_ignore_collect",
         "pytest_deselected",
+        "pytest_pyfunc_call",
+        "pytest_runtest_protocol",
+        "pytest_runtest_setup",
+        "pytest_runtest_call",
+        "pytest_runtest_makereport",
     }
 )
+# Long lists bury the cause, e.g. a partial run that leaves out most tests.
+SHOWN = 10
 
 
 def in_ci() -> bool:
@@ -54,11 +62,15 @@ def allowed(skip: Skip, platform: str, ci: bool) -> bool:
     return False
 
 
+def _name(case: ElementTree.Element) -> str:
+    return ".".join(part for part in (case.get("classname"), case.get("name")) if part)
+
+
 def read_skips(cases: list[ElementTree.Element]) -> list[Skip]:
     """Every skipped test, expected failure, and skipped module among the test cases."""
     skips = []
     for case in cases:
-        test = ".".join(part for part in (case.get("classname"), case.get("name")) if part)
+        test = _name(case)
         for element in case.findall("skipped"):
             message = element.get("message") or ""
             kind = {"pytest.skip": "skip", "pytest.xfail": "xfail"}.get(
@@ -117,19 +129,25 @@ def check(results: Path, platform: str, ci: bool, expected: set[str] | None = No
         for skip in read_skips(cases)
         if not allowed(skip, platform, ci)
     ]
-    failures += [
-        f"{case.get('classname')}.{case.get('name')}: failed"
-        for case in cases
-        if case.find("failure") is not None or case.find("error") is not None
-    ]
+    for case in cases:
+        for element in [*case.findall("failure"), *case.findall("error")]:
+            message = (element.get("message") or element.tag).splitlines()[0]
+            failures.append(f"{_name(case)}: {element.tag}: {message}")
     if expected is not None:
         reported = _reported(cases)
-        failures += [f"{test}: missing from {results.name}" for test in sorted(expected - reported)]
-        failures += [
-            f"{test}: in {results.name} but not in the tests"
-            for test in sorted(reported - expected)
-        ]
+        failures += _listed(sorted(expected - reported), f"missing from {results.name}")
+        failures += _listed(sorted(reported - expected), f"in {results.name} but not in the tests")
     return failures
+
+
+def _listed(tests: list[str], problem: str) -> list[str]:
+    """One line per test, after a count when there are more than SHOWN."""
+    if len(tests) <= SHOWN:
+        return [f"{test}: {problem}" for test in tests]
+    return [
+        f"{len(tests)} tests {problem}, e.g.:",
+        *(f"  {test}" for test in tests[:SHOWN]),
+    ]
 
 
 def hiding_names(tests: Path) -> list[str]:

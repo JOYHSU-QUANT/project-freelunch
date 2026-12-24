@@ -63,10 +63,12 @@ defines how to write and run tests.
 | Missing platform feature | A test may skip on a platform that lacks the feature, such as `socket.sendmsg` on Windows. |
 | Other skips | Not allowed. |
 | Expected failures | `xfail` counts as a skip, so it is not allowed, and `xfail_strict` fails an unexpected pass. |
-| Hidden tests | Code in `tests/` never uses `xfail`, `collect_ignore`, `collect_ignore_glob`, `pytest_collection_modifyitems`, `pytest_ignore_collect`, or `pytest_deselected`, which keep a test out of the report. The skip check fails on any of them. |
+| Hidden tests | Code in `tests/` never uses `xfail`, `collect_ignore`, `collect_ignore_glob`, `pytest_collection_modifyitems`, `pytest_ignore_collect`, `pytest_deselected`, `pytest_pyfunc_call`, `pytest_runtest_protocol`, `pytest_runtest_setup`, `pytest_runtest_call`, or `pytest_runtest_makereport`, which keep a test out of the report or can pass it without running it. The skip check fails on any of them. |
 | Collection skips | Skipping a whole module, e.g. with `pytest.importorskip`, is not allowed. |
 | Skip check | `tools/check_skips.py` reads pytest's junit report after the run and fails on any skip these rules do not allow, any failed test, or a report with no tests. |
 | Every test reported | The skip check also fails if a test function in `tests/` is missing from the report, or the report names one that no longer exists, so a hidden test or a partial run fails. |
+| Test definitions | Define each test with `def` at module level or directly in a `Test*` class, never by assignment, import, inheritance, nesting, or inside an `if`, so the check finds it. |
+| pytest options | `tests/test_skips.py` pins the pytest settings and CI's pytest command, so no option can select or ignore tests. |
 | Separate process | The check runs outside pytest, so a test cannot change the result it reads. |
 | Old reports | A pytest run deletes each report it will not rewrite, so the checks read only the last run's. |
 | Order | Run the commands below in order and stop at the first failure. The coverage check does not read the junit report, so it counts only after pytest and the skip check pass. |

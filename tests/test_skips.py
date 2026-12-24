@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ from tools.check_skips import (
     main,
 )
 
+ROOT = Path(__file__).resolve().parent.parent
 PLATFORM = "Windows has no socket.sendmsg"
 MISSING_TOOL = "gitleaks is not installed"
 
@@ -234,6 +236,11 @@ def test_the_hiding_names_are_those_docs_testing_lists() -> None:
         "pytest_collection_modifyitems",
         "pytest_ignore_collect",
         "pytest_deselected",
+        "pytest_pyfunc_call",
+        "pytest_runtest_protocol",
+        "pytest_runtest_setup",
+        "pytest_runtest_call",
+        "pytest_runtest_makereport",
     }
 
 
@@ -272,16 +279,33 @@ def test_the_report_is_compared_with_the_defined_tests(tmp_path: Path) -> None:
         "</testsuite></testsuites>",
         encoding="utf-8",
     )
-    expected = {"tests.test_a.test_x", "tests.test_a.test_new"}
+    expected = {"tests.test_a.test_x", "tests.test_a.test_new", "tests.test_a.test_newer"}
     assert check(results, "linux", ci=True, expected=expected) == [
         "tests.test_a.test_new: missing from results.xml",
+        "tests.test_a.test_newer: missing from results.xml",
         "tests.test_a.test_old: in results.xml but not in the tests",
     ]
 
 
-@pytest.mark.parametrize("element", ["<failure message='no'/>", "<error message='no'/>"])
-def test_a_failed_test_in_the_report_fails(tmp_path: Path, element: str) -> None:
-    assert check(_passing(tmp_path, element), "linux", ci=True) == ["tests.test_a.test_x: failed"]
+@pytest.mark.parametrize(
+    ("element", "expected"),
+    [
+        ("<failure message='assert 1 == 2&#10;more'/>", "failure: assert 1 == 2"),
+        ("<error message='fixture broke'/>", "error: fixture broke"),
+        ("<failure/>", "failure: failure"),
+    ],
+)
+def test_a_failed_test_in_the_report_fails(tmp_path: Path, element: str, expected: str) -> None:
+    assert check(_passing(tmp_path, element), "linux", ci=True) == [
+        f"tests.test_a.test_x: {expected}"
+    ]
+
+
+def test_a_long_list_of_missing_tests_starts_with_a_count(tmp_path: Path) -> None:
+    expected = {f"tests.test_a.test_{n:02}" for n in range(12)} | {"tests.test_a.test_x"}
+    failures = check(_passing(tmp_path), "linux", ci=True, expected=expected)
+    assert failures[0] == "12 tests missing from results.xml, e.g.:"
+    assert failures[1:] == [f"  tests.test_a.test_{n:02}" for n in range(10)]
 
 
 def test_defined_tests_are_named_as_junit_names_them(tmp_path: Path) -> None:
@@ -290,7 +314,9 @@ def test_defined_tests_are_named_as_junit_names_them(tmp_path: Path) -> None:
         "def test_x():\n    pass\n\n\nasync def test_y():\n    pass\n\n\n"
         "def helper():\n    pass\n\n\n"
         "class TestGroup:\n    def test_z(self):\n        pass\n\n    def setup(self):\n"
-        "        pass\n\n\nclass Helper:\n    def test_no(self):\n        pass\n",
+        "        pass\n\n\nclass Helper:\n    def test_no(self):\n        pass\n\n\n"
+        "class Thing:\n    def test_no(self):\n        pass\n\n\n"
+        "def tes_x():\n    pass\n",
         encoding="utf-8",
     )
     (tmp_path / "tests" / "b_test.py").write_text("def test_b():\n    pass\n", encoding="utf-8")
@@ -307,3 +333,22 @@ def test_a_real_run_matches_its_defined_tests(tmp_path: Path) -> None:
     body = "@pytest.mark.parametrize('n', [1, 2])\ndef test_x(n: int) -> None:\n    pass\n"
     results = _report(tmp_path, {"test_sample.py": body})
     assert check(results, "linux", ci=True, expected={"test_sample.test_x"}) == []
+
+
+def test_pytest_is_configured_to_run_every_test() -> None:
+    """Options that select or ignore tests would drop them from the report unseen."""
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    options = pyproject["tool"]["pytest"]["ini_options"]
+    assert set(options) == {"testpaths", "pythonpath", "addopts", "xfail_strict"}
+    assert options["testpaths"] == ["tests"]
+    assert options["addopts"].split() == ["--strict-markers"]
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    lines = [line for line in workflow.splitlines() if " pytest " in line]
+    runs = [line.split(" pytest ", 1)[1].split() for line in lines]
+    assert runs == [["-q", "-rs", "--cov", "--junitxml=.pytest-results.xml"]]
+
+
+def test_an_empty_expected_set_still_compares(tmp_path: Path) -> None:
+    assert check(_passing(tmp_path), "linux", ci=True, expected=set()) == [
+        "tests.test_a.test_x: in results.xml but not in the tests"
+    ]
