@@ -1,7 +1,9 @@
 """The guards in tests/conftest.py that every test relies on."""
 
+import asyncio
 import os
 import socket
+import sys
 import threading
 from collections.abc import Callable
 from multiprocessing.synchronize import Event
@@ -67,6 +69,48 @@ def test_udp_sendmsg_to_a_remote_address_is_blocked() -> None:
             getattr(sock, SENDMSG)([b"x"], [], 0, (UNROUTABLE, 53))
 
 
+def test_asyncio_connection_to_a_remote_address_is_blocked() -> None:
+    async def connect(sock: socket.socket) -> None:
+        loop = asyncio.get_running_loop()
+        await asyncio.wait_for(loop.sock_connect(sock, (UNROUTABLE, 443)), timeout=1)
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setblocking(False)
+        with pytest.raises(NetworkBlockedError):
+            asyncio.run(connect(sock))
+
+
+def test_asyncio_udp_send_to_a_remote_address_is_blocked() -> None:
+    async def send(sock: socket.socket) -> None:
+        loop = asyncio.get_running_loop()
+        await asyncio.wait_for(loop.sock_sendto(sock, b"x", (UNROUTABLE, 53)), timeout=1)
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setblocking(False)
+        with pytest.raises(NetworkBlockedError):
+            asyncio.run(send(sock))
+
+
+def test_asyncio_loopback_traffic_is_allowed() -> None:
+    async def exchange() -> bytes:
+        loop = asyncio.get_running_loop()
+        with (
+            socket.create_server(("127.0.0.1", 0)) as server,
+            socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client,
+            socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver,
+            socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender,
+        ):
+            client.setblocking(False)
+            await loop.sock_connect(client, server.getsockname())
+            receiver.bind(("127.0.0.1", 0))
+            receiver.setblocking(False)
+            sender.setblocking(False)
+            await loop.sock_sendto(sender, b"x", receiver.getsockname())
+            return await loop.sock_recv(receiver, 1)
+
+    assert asyncio.run(asyncio.wait_for(exchange(), timeout=5)) == b"x"
+
+
 def test_udp_send_to_loopback_is_allowed() -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver:
         receiver.bind(("127.0.0.1", 0))
@@ -125,6 +169,7 @@ def _look_up_with_a_function_imported_at_the_top() -> None:
         test_connection_to_a_remote_address_is_blocked,
         test_connect_ex_to_a_remote_address_is_blocked,
         test_udp_send_to_a_remote_address_is_blocked,
+        test_asyncio_connection_to_a_remote_address_is_blocked,
         _look_up_with_a_function_imported_at_the_top,
     ],
 )
@@ -139,6 +184,14 @@ def _fail() -> None:
 
 def test_a_failure_in_a_spawned_worker_is_reported() -> None:
     assert exit_code(start_worker(_fail)) == 1
+
+
+def _exit_early() -> None:
+    sys.exit(0)
+
+
+def test_a_spawned_worker_that_exits_early_is_reported_as_a_failure() -> None:
+    assert exit_code(start_worker(_exit_early)) == 1
 
 
 def _set(event: Event) -> None:

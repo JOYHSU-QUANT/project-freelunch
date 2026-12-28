@@ -84,6 +84,25 @@ def install_network_guard(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(socket.socket, "sendmsg", sendmsg)
     for name in ("getaddrinfo", "gethostbyname", "gethostbyname_ex", "gethostbyaddr"):
         monkeypatch.setattr(socket, name, _guard_lookup(getattr(socket, name)))
+    if sys.platform == "win32":
+        # asyncio's default event loop on Windows connects and sends without the socket module.
+        from asyncio.windows_events import IocpProactor
+
+        real_async_connect = IocpProactor.connect
+        real_async_sendto = IocpProactor.sendto
+
+        def async_connect(self: IocpProactor, conn: socket.socket, address: Any) -> Any:
+            _check(conn.family, address)
+            return real_async_connect(self, conn, address)
+
+        def async_sendto(
+            self: IocpProactor, conn: socket.socket, buf: Any, flags: int = 0, addr: Any = None
+        ) -> Any:
+            _check(conn.family, addr)
+            return real_async_sendto(self, conn, buf, flags, addr)
+
+        monkeypatch.setattr(IocpProactor, "connect", async_connect)
+        monkeypatch.setattr(IocpProactor, "sendto", async_sendto)
 
 
 def pin_coverage_file(rootpath: Path) -> None:

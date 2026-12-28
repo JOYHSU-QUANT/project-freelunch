@@ -36,7 +36,11 @@ class _Guard:
 
 
 def _run(_guard: None, target: Callable[..., None], args: tuple[Any, ...]) -> None:
-    target(*args)
+    try:
+        target(*args)
+    except SystemExit as error:
+        # multiprocessing would end the worker with this code, and 0 would look like success.
+        raise RuntimeError(f"the target called sys.exit({error.code!r})") from error
 
 
 def start_worker(target: Callable[..., None], *args: Any) -> SpawnProcess:
