@@ -43,8 +43,9 @@ def test_connect_ex_to_a_remote_address_is_blocked() -> None:
         lambda: socket.gethostbyname("example.com"),
         lambda: socket.gethostbyname_ex("example.com"),
         lambda: socket.gethostbyaddr(UNROUTABLE),
+        lambda: socket.getnameinfo((UNROUTABLE, 53), 0),
     ],
-    ids=["getaddrinfo", "gethostbyname", "gethostbyname_ex", "gethostbyaddr"],
+    ids=["getaddrinfo", "gethostbyname", "gethostbyname_ex", "gethostbyaddr", "getnameinfo"],
 )
 def test_remote_name_lookup_is_blocked(lookup: Callable[[], object]) -> None:
     with pytest.raises(NetworkBlockedError):
@@ -53,6 +54,11 @@ def test_remote_name_lookup_is_blocked(lookup: Callable[[], object]) -> None:
 
 def test_loopback_name_lookup_is_allowed() -> None:
     assert socket.gethostbyname("localhost").startswith("127.")
+    assert socket.getnameinfo(("127.0.0.1", 80), socket.NI_NUMERICHOST)[0] == "127.0.0.1"
+
+
+def test_socket_type_is_the_guarded_socket_class() -> None:
+    assert vars(socket)["SocketType"] is socket.socket
 
 
 def test_udp_send_to_a_remote_address_is_blocked() -> None:

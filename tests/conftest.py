@@ -34,18 +34,21 @@ def _is_loopback(host: object) -> bool:
         return False
 
 
+def _host(address: Any) -> Any:
+    return address[0] if isinstance(address, tuple) else address
+
+
 def _check(family: int, address: Any) -> None:
     if family not in (socket.AF_INET, socket.AF_INET6):
         return
-    host = address[0] if isinstance(address, tuple) else address
-    if not _is_loopback(host):
-        raise NetworkBlockedError(f"tests may not connect to {host!r}")
+    if not _is_loopback(_host(address)):
+        raise NetworkBlockedError(f"tests may not connect to {_host(address)!r}")
 
 
 def _guard_lookup(real: Any) -> Any:
     def guarded(host: Any, *args: Any, **kwargs: Any) -> Any:
-        if not _is_loopback(host):
-            raise NetworkBlockedError(f"tests may not look up {host!r}")
+        if not _is_loopback(_host(host)):  # getnameinfo takes an address, not a host.
+            raise NetworkBlockedError(f"tests may not look up {_host(host)!r}")
         return real(host, *args, **kwargs)
 
     return guarded
@@ -82,7 +85,15 @@ def install_network_guard(monkeypatch: pytest.MonkeyPatch) -> None:
             return int(real_sendmsg(self, *args))
 
         monkeypatch.setattr(socket.socket, "sendmsg", sendmsg)
-    for name in ("getaddrinfo", "gethostbyname", "gethostbyname_ex", "gethostbyaddr"):
+    # Its own methods are not patched, unlike those of its subclass socket.socket.
+    monkeypatch.setattr(socket, "SocketType", socket.socket)
+    for name in (
+        "getaddrinfo",
+        "gethostbyname",
+        "gethostbyname_ex",
+        "gethostbyaddr",
+        "getnameinfo",
+    ):
         monkeypatch.setattr(socket, name, _guard_lookup(getattr(socket, name)))
     if sys.platform == "win32":
         # asyncio's default event loop on Windows connects and sends without the socket module.
