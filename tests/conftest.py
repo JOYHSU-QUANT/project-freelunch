@@ -2,7 +2,11 @@
 
 import ipaddress
 import os
+import shutil
 import socket
+import subprocess
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -30,24 +34,28 @@ def _is_loopback(host: object) -> bool:
         return False
 
 
+def _host(address: Any) -> Any:
+    return address[0] if isinstance(address, tuple) else address
+
+
 def _check(family: int, address: Any) -> None:
     if family not in (socket.AF_INET, socket.AF_INET6):
         return
-    host = address[0] if isinstance(address, tuple) else address
-    if not _is_loopback(host):
-        raise NetworkBlockedError(f"tests may not connect to {host!r}")
+    if not _is_loopback(_host(address)):
+        raise NetworkBlockedError(f"tests may not connect to {_host(address)!r}")
 
 
 def _guard_lookup(real: Any) -> Any:
     def guarded(host: Any, *args: Any, **kwargs: Any) -> Any:
-        if not _is_loopback(host):
-            raise NetworkBlockedError(f"tests may not look up {host!r}")
+        if not _is_loopback(_host(host)):  # getnameinfo takes an address, not a host.
+            raise NetworkBlockedError(f"tests may not look up {_host(host)!r}")
         return real(host, *args, **kwargs)
 
     return guarded
 
 
-def _install_network_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+def install_network_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Block every host except loopback. `tests/worker.py` also calls it in each child."""
     real_connect = socket.socket.connect
     real_connect_ex = socket.socket.connect_ex
     real_sendto = socket.socket.sendto
@@ -77,8 +85,35 @@ def _install_network_guard(monkeypatch: pytest.MonkeyPatch) -> None:
             return int(real_sendmsg(self, *args))
 
         monkeypatch.setattr(socket.socket, "sendmsg", sendmsg)
-    for name in ("getaddrinfo", "gethostbyname", "gethostbyname_ex", "gethostbyaddr"):
+    # Its own methods are not patched, unlike those of its subclass socket.socket.
+    monkeypatch.setattr(socket, "SocketType", socket.socket)
+    for name in (
+        "getaddrinfo",
+        "gethostbyname",
+        "gethostbyname_ex",
+        "gethostbyaddr",
+        "getnameinfo",
+    ):
         monkeypatch.setattr(socket, name, _guard_lookup(getattr(socket, name)))
+    if sys.platform == "win32":
+        # asyncio's default event loop on Windows connects and sends without the socket module.
+        from asyncio.windows_events import IocpProactor
+
+        real_async_connect = IocpProactor.connect
+        real_async_sendto = IocpProactor.sendto
+
+        def async_connect(self: IocpProactor, conn: socket.socket, address: Any) -> Any:
+            _check(conn.family, address)
+            return real_async_connect(self, conn, address)
+
+        def async_sendto(
+            self: IocpProactor, conn: socket.socket, buf: Any, flags: int = 0, addr: Any = None
+        ) -> Any:
+            _check(conn.family, addr)
+            return real_async_sendto(self, conn, buf, flags, addr)
+
+        monkeypatch.setattr(IocpProactor, "connect", async_connect)
+        monkeypatch.setattr(IocpProactor, "sendto", async_sendto)
 
 
 def pin_coverage_file(rootpath: Path) -> None:
@@ -97,6 +132,27 @@ def remove_unwritten_reports(rootpath: Path, junit: str | None, coverage: bool) 
         (rootpath / ".coverage").unlink(missing_ok=True)
 
 
+def run_inner_pytest(project: Path, test: str, *options: str) -> subprocess.CompletedProcess[str]:
+    """Run one test file in a separate project with the real settings, conftest, and workers."""
+    here = Path(__file__).resolve().parent
+    tests = project / "tests"
+    tests.mkdir()
+    shutil.copy(here.parent / "pyproject.toml", project)
+    for name in ("__init__.py", "conftest.py", "worker.py"):
+        shutil.copy(here / name, tests)
+    (tests / "test_inner.py").write_text(test, encoding="utf-8")
+    # This run's own coverage and pytest variables would point the inner run back at it.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("COV", "PYTEST"))}
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", *options],
+        cwd=project,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
 _session_patch = pytest.MonkeyPatch()
 
 
@@ -108,7 +164,7 @@ def pytest_configure(config: pytest.Config) -> None:
         bool(getattr(config.option, "cov_source", None)) and not config.option.no_cov,
     )
     # Installed here, not in a fixture, so collection and fixtures of every scope are guarded.
-    _install_network_guard(_session_patch)
+    install_network_guard(_session_patch)
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
@@ -118,3 +174,11 @@ def pytest_unconfigure(config: pytest.Config) -> None:
 @pytest.fixture(autouse=True)
 def _private_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def _every_worker_is_checked() -> Iterator[None]:
+    from tests.worker import fail_for_unchecked_workers  # It imports this module.
+
+    yield
+    fail_for_unchecked_workers()

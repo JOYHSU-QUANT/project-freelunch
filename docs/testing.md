@@ -24,7 +24,8 @@ defines how to write and run tests.
 | Real API | Never call one, and never put a real key in tests or fixtures. |
 | Network guard | From startup, `tests/conftest.py` blocks connections, UDP sends, and name lookups for every host except loopback. |
 | Guard limits | It patches the `socket` module, so direct `_socket` use and functions imported before startup are not blocked. |
-| Child processes | Start test workers from one entry point under `tests/` that installs the same guard. |
+| Child processes | Start test workers only with `start_worker` in `tests/worker.py`, which installs the same guard in the child before it loads the test's code. |
+| Worker results | Read each worker's result with `exit_code`. A test that leaves one unread fails, because the worker may have crashed or hung. |
 | Files | Each test runs in its own temporary directory, which `tests/conftest.py` makes the working directory. |
 | Ledgers | Create them only under `tmp_path`, never inside the repo. |
 | Model | Use the fake model from `llm` instead of mocking an HTTP client. |
