@@ -1,6 +1,7 @@
 """Appending entries through the ledger: what each one stores and what is refused."""
 
 import dataclasses
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -122,9 +123,31 @@ def test_catching_a_rejection_inside_the_transaction_still_undoes_it(ledger: Led
         writer.reserve("a", 10)
         with pytest.raises(RejectedEntryError, match="no reservation"):
             writer.settle("b", 12)
-        with pytest.raises(LedgerWriteError, match="had an entry rejected"):
+        with pytest.raises(LedgerWriteError, match="had an entry rejected") as second:
             writer.stop("too late")
+        assert isinstance(second.value.__cause__, RejectedEntryError)
     assert ledger.entries() == before
+
+
+def test_catching_an_interrupt_inside_an_entry_still_undoes_the_transaction(
+    ledger: Ledger,
+) -> None:
+    def interrupted() -> Iterator[str]:
+        yield "2026-12"
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt), ledger.write() as writer:
+        writer.stop("s")
+        with pytest.raises(KeyboardInterrupt):
+            writer.other_cost(5, interrupted())
+    assert len(ledger.entries()) == 3
+
+
+def test_an_error_of_the_caller_undoes_the_transaction_and_stays_as_it_is(ledger: Ledger) -> None:
+    with pytest.raises(UnicodeDecodeError), ledger.write() as writer:
+        writer.stop("s")
+        b"\xff".decode()
+    assert len(ledger.entries()) == 3
 
 
 @pytest.mark.parametrize("step", ["no month", "too large", "wrong type"])

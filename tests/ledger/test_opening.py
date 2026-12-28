@@ -12,6 +12,7 @@ import pytest
 from freelunch.ledger import (
     InvalidLedgerNameError,
     Kind,
+    Ledger,
     LedgerBusyError,
     LedgerExistsError,
     LedgerWriteError,
@@ -24,7 +25,6 @@ from freelunch.ledger import (
     open_ledger,
     open_ledger_for_model,
 )
-from freelunch.ledger.store import _connect
 from tests.ledger.conftest import START, ControlledClock, raw
 from tests.worker import exit_code, start_worker
 
@@ -169,25 +169,30 @@ def test_a_model_can_use_a_ledger_with_its_own_mark(
             writer.reserve("a", 1)
 
 
-@pytest.mark.parametrize("problem", ["mark", "damage"])
+@pytest.mark.parametrize("refusal", [MarkMismatchError, UnreadableLedgerError])
 def test_a_refused_ledger_is_closed(
-    path: Path, clock: ControlledClock, monkeypatch: pytest.MonkeyPatch, problem: str
+    path: Path, clock: ControlledClock, refusal: type[Exception]
 ) -> None:
     connections = []
 
-    def connect(*args: Any) -> sqlite3.Connection:
-        connections.append(_connect(*args))
-        return connections[-1]
+    class RecordedConnection(sqlite3.Connection):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            connections.append(self)
 
-    monkeypatch.setattr("freelunch.ledger.store._connect", connect)
-    if problem == "damage":
+    if refusal is UnreadableLedgerError:
         with raw(path) as connection:
             connection.execute("CREATE TABLE extra (x)")
-    with pytest.raises((MarkMismatchError, UnreadableLedgerError)):
-        open_ledger_for_model(path, clock, real_provider=True)
+    with pytest.raises(refusal):
+        open_ledger_for_model(path, clock, real_provider=True, connection_type=RecordedConnection)
     [connection] = connections
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         connection.execute("SELECT 1")
+
+
+def test_the_mark_of_an_open_ledger_cannot_be_changed(ledger: Ledger) -> None:
+    with pytest.raises(AttributeError):
+        ledger.mark = Mark.LIVE  # type: ignore[misc]
 
 
 def _change_protected(connection: sqlite3.Connection, table: str, *statements: str) -> None:
@@ -305,6 +310,17 @@ def test_a_page_that_lost_a_row_makes_the_ledger_unreadable(
     used.write_bytes(content)
     with pytest.raises(UnreadableLedgerError, match="damaged"):
         open_ledger(used, clock)
+
+
+def test_damaged_text_in_the_schema_makes_the_ledger_unreadable(
+    path: Path, clock: ControlledClock
+) -> None:
+    content = path.read_bytes()
+    assert b"entries_no_update" in content
+    # Not UTF-8, so sqlite3 cannot even decode SQLite's own error message.
+    path.write_bytes(content.replace(b"entries_no_update", b"entries_no\xffupdate", 1))
+    with pytest.raises(UnreadableLedgerError, match="damaged"):
+        open_ledger(path, clock)
 
 
 def test_a_ledger_damaged_after_opening_is_reported_as_unreadable(
@@ -438,17 +454,34 @@ def test_a_busy_ledger_is_refused_after_a_bounded_wait(path: Path, clock: Contro
         assert ledger._connection.execute("PRAGMA busy_timeout").fetchone() == (50,)
 
 
+def test_a_commit_that_stays_busy_keeps_nothing(path: Path, clock: ControlledClock) -> None:
+    with raw(path) as reader, open_ledger(path, clock, busy_seconds=0.05) as ledger:
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM entries").fetchall()
+        with pytest.raises(LedgerBusyError), ledger.write() as writer:
+            writer.stop("too late")
+        reader.execute("COMMIT")
+        assert len(ledger.entries()) == 3
+        with ledger.write() as writer:
+            writer.stop("in time")
+        assert ledger.entries()[-1].reason == "in time"
+
+
 def test_the_clock_is_read_only_with_the_write_lock(path: Path) -> None:
+    checks = []
+
     class LockCheckingClock(ControlledClock):
         def now(self) -> datetime:
             with raw(path) as other:
                 other.execute("PRAGMA busy_timeout = 0")
                 with pytest.raises(sqlite3.OperationalError, match="locked"):
                     other.execute("BEGIN IMMEDIATE")
+            checks.append("locked")
             return super().now()
 
     with open_ledger(path, LockCheckingClock()) as ledger, ledger.write() as writer:
         writer.stop("s")
+    assert checks == ["locked"]
 
 
 def test_a_ledger_locked_by_a_commit_is_busy_and_not_unreadable(

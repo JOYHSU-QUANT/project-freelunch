@@ -111,6 +111,9 @@ def _errors_as(otherwise: type[LedgerError]) -> Iterator[None]:
                 "a write was interrupted; any command that writes rolls it back"
             ) from error
         raise otherwise(str(error)) from error
+    except UnicodeDecodeError as error:
+        # What sqlite3 raises when an error message quotes damaged text from the file.
+        raise otherwise(f"it is damaged: {error}") from error
 
 
 class Ledger:
@@ -161,19 +164,21 @@ class Ledger:
         """One transaction: every entry appended in the `with` block is kept, or none is."""
         with _errors_as(LedgerWriteError):
             self._connection.execute("BEGIN IMMEDIATE")
+        try:
+            # Read after the lock, so a writer that waited cannot use an outdated time.
+            writer = Writer(self._connection, utc_text(self._clock.now()))
             try:
-                # Read after the lock, so a writer that waited cannot use an outdated time.
-                writer = Writer(self._connection, utc_text(self._clock.now()))
-                try:
-                    yield writer
-                finally:
-                    writer._ended = True
-                if writer._failure is not None:  # The caller caught it.
-                    raise writer._failure
+                yield writer
+            finally:
+                writer._ended = True
+            if writer._failure is not None:  # The caller caught it.
+                raise writer._failure
+            with _errors_as(LedgerWriteError):
                 self._connection.execute("COMMIT")
-            except BaseException:
+        except BaseException:
+            with _errors_as(LedgerWriteError):
                 self._connection.rollback()
-                raise
+            raise
 
 
 def _whole_entry[**P](
@@ -184,7 +189,9 @@ def _whole_entry[**P](
     @functools.wraps(method)
     def add(self: "Writer", /, *args: P.args, **kwargs: P.kwargs) -> int:
         if self._ended or self._failure is not None:
-            raise LedgerWriteError("this transaction has ended or had an entry rejected")
+            raise LedgerWriteError(
+                "this transaction has ended or had an entry rejected"
+            ) from self._failure
         try:
             with _errors_as(LedgerWriteError):
                 return method(self, *args, **kwargs)
@@ -439,12 +446,18 @@ class Writer:
         return {month: counted.get(month, 0) for month in (counted if months is None else months)}
 
 
-def _connect(path: Path, mode: Literal["ro", "rw"], busy_seconds: float) -> sqlite3.Connection:
+def _connect(
+    path: Path,
+    mode: Literal["ro", "rw"],
+    busy_seconds: float,
+    connection_type: type[sqlite3.Connection] = sqlite3.Connection,
+) -> sqlite3.Connection:
     """Connect to an existing file. Neither mode creates one."""
     connection = sqlite3.connect(
         f"{path.absolute().as_uri()}?mode={mode}",
         uri=True,
         timeout=busy_seconds,
+        factory=connection_type,
         isolation_level=None,  # `Ledger.write` controls the transactions.
     )
     try:
@@ -491,15 +504,15 @@ def create_ledger(path: Path, clock: UtcClock, mark: Mark) -> None:
         raise LedgerWriteError(f"cannot create {path.resolve()}: {error.strerror}") from error
     with _errors_as(LedgerWriteError):
         connection = _connect(path, "rw", BUSY_SECONDS)
-    with Ledger(connection, clock, mark) as ledger, ledger.write() as writer:
-        for table in TABLES:
-            connection.execute(table)
-        connection.execute("INSERT INTO metadata VALUES (?, ?)", (mark, CURRENT_VERSION))
-        for trigger in TRIGGERS:
-            connection.execute(trigger)
-        writer._append(Kind.CREATE)
-        writer.stop(NEW_LEDGER)
-        writer.block(NEW_LEDGER)
+        with Ledger(connection, clock, mark) as ledger, ledger.write() as writer:
+            for table in TABLES:
+                connection.execute(table)
+            connection.execute("INSERT INTO metadata VALUES (?, ?)", (mark, CURRENT_VERSION))
+            for trigger in TRIGGERS:
+                connection.execute(trigger)
+            writer._append(Kind.CREATE)
+            writer.stop(NEW_LEDGER)
+            writer.block(NEW_LEDGER)
 
 
 def _verified_mark(connection: sqlite3.Connection) -> Mark:
@@ -526,7 +539,12 @@ def _verified_mark(connection: sqlite3.Connection) -> Mark:
 
 
 def open_ledger(
-    path: Path, clock: UtcClock, *, read_only: bool = False, busy_seconds: float = BUSY_SECONDS
+    path: Path,
+    clock: UtcClock,
+    *,
+    read_only: bool = False,
+    busy_seconds: float = BUSY_SECONDS,
+    connection_type: type[sqlite3.Connection] = sqlite3.Connection,
 ) -> Ledger:
     """Open an existing ledger of either mark. A run uses `open_ledger_for_model` instead."""
     check_file_name(path)
@@ -536,7 +554,7 @@ def open_ledger(
     if _uses_wal(path):
         raise UnreadableLedgerError(f"{path.resolve()} uses WAL instead of a rollback journal")
     with _errors_as(UnreadableLedgerError):
-        connection = _connect(path, "ro" if read_only else "rw", busy_seconds)
+        connection = _connect(path, "ro" if read_only else "rw", busy_seconds, connection_type)
         try:
             return Ledger(connection, clock, _verified_mark(connection))
         except BaseException:
@@ -544,9 +562,15 @@ def open_ledger(
             raise
 
 
-def open_ledger_for_model(path: Path, clock: UtcClock, *, real_provider: bool) -> Ledger:
+def open_ledger_for_model(
+    path: Path,
+    clock: UtcClock,
+    *,
+    real_provider: bool,
+    connection_type: type[sqlite3.Connection] = sqlite3.Connection,
+) -> Ledger:
     """Open the ledger for a run, which must have the mark its model needs."""
-    ledger = open_ledger(path, clock)
+    ledger = open_ledger(path, clock, connection_type=connection_type)
     needed = Mark.LIVE if real_provider else Mark.TEST
     if ledger.mark is not needed:
         ledger.close()
