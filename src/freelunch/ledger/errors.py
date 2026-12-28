@@ -35,3 +35,7 @@ class RejectedEntryError(LedgerError):
 
 class LedgerWriteError(LedgerError):
     """The write failed for another reason, such as a full disk. Nothing was written."""
+
+
+class ClockBehindError(RejectedEntryError):
+    """The clock gives an earlier time than the latest entry, so nothing can be written yet."""

@@ -38,6 +38,9 @@ _MONTH = f"{_D * 4}-{_D * 2}"
 _TIME = f"{_MONTH}-{_D * 2}T{_D * 2}:{_D * 2}:{_D * 2}.{_D * 6}Z"
 _BLANKS = "' ' || char(9, 10, 13)"
 
+# The kinds that count toward success, so they store the months they count in.
+COUNTED_KINDS = "'settlement', 'correction', 'other_cost', 'income', 'refund'"
+
 TABLES = (
     """
 CREATE TABLE metadata (
@@ -55,6 +58,7 @@ CREATE TABLE entries (
     )),
     written_at TEXT NOT NULL CHECK (
         written_at GLOB '{_TIME}'
+        AND substr(written_at, 12, 2) < '24'
         AND strftime('%Y-%m-%dT%H:%M:%S', substr(written_at, 1, 19)) IS substr(written_at, 1, 19)
     ),
     call_id TEXT CHECK (trim(call_id, {_BLANKS}) <> ''),
@@ -167,7 +171,7 @@ CREATE TRIGGER entry_months_insert BEFORE INSERT ON entry_months BEGIN
         OR EXISTS (SELECT 1 FROM entry_months WHERE entry_id = NEW.entry_id AND month = NEW.month);
 END""",
     # The numbering rule also stops INSERT OR REPLACE, which would delete the old row unseen.
-    """
+    f"""
 CREATE TRIGGER entries_insert BEFORE INSERT ON entries BEGIN
     SELECT RAISE(ABORT, 'entries are numbered in order and never replaced')
     WHERE NEW.id IS NOT (SELECT coalesce(max(id), 0) + 1 FROM entries);
@@ -214,6 +218,11 @@ CREATE TRIGGER entries_insert BEFORE INSERT ON entries BEGIN
         WHERE id = NEW.original_id AND kind IN ('settlement', 'other_cost', 'income', 'refund')
     );
 
+    SELECT RAISE(ABORT, 'only the correction of a settlement can name an unrecorded-cost line')
+    WHERE NEW.kind = 'correction' AND NEW.line_file IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM entries WHERE id = NEW.original_id AND kind = 'settlement'
+    );
+
     SELECT RAISE(ABORT, 'only a settlement, other cost, or income can be refunded')
     WHERE NEW.kind = 'refund' AND NOT EXISTS (
         SELECT 1 FROM entries
@@ -222,8 +231,7 @@ CREATE TRIGGER entries_insert BEFORE INSERT ON entries BEGIN
 
     SELECT RAISE(ABORT, 'the months must add up to the amount, for entries that store months')
     WHERE (SELECT sum(amount_micro_usd) FROM entry_months WHERE entry_id = NEW.id) IS NOT CASE
-        WHEN NEW.kind IN ('settlement', 'correction', 'other_cost', 'income', 'refund')
-        THEN NEW.amount_micro_usd
+        WHEN NEW.kind IN ({COUNTED_KINDS}) THEN NEW.amount_micro_usd
     END;
 
     SELECT RAISE(ABORT, 'a settlement counts only in the month of its reservation')

@@ -5,6 +5,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -23,6 +24,7 @@ from freelunch.ledger import (
     open_ledger,
     open_ledger_for_model,
 )
+from freelunch.ledger.store import _connect
 from tests.ledger.conftest import START, ControlledClock, raw
 from tests.worker import exit_code, start_worker
 
@@ -36,7 +38,26 @@ def test_a_valid_name_gives_a_path_in_the_data_folder(name: str) -> None:
 
 @pytest.mark.parametrize(
     "name",
-    ["", "A", "a" * 65, "-a", "_a", "a.b", "a/b", "../a", "a\n", "é", "con", "nul", "com0", "lpt9"],
+    [
+        "",
+        "A",
+        "a" * 65,
+        "-a",
+        "_a",
+        "a.b",
+        "a/b",
+        "../a",
+        "a\n",
+        "é",
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        "com0",
+        "com9",
+        "lpt0",
+        "lpt9",
+    ],
 )
 def test_an_invalid_name_is_rejected(name: str) -> None:
     with pytest.raises(InvalidLedgerNameError):
@@ -144,6 +165,29 @@ def test_a_model_can_use_a_ledger_with_its_own_mark(
     create_ledger(path, clock, mark)
     with open_ledger_for_model(path, clock, real_provider=mark is Mark.LIVE) as ledger:
         assert ledger.mark is mark
+        with ledger.write() as writer:
+            writer.reserve("a", 1)
+
+
+@pytest.mark.parametrize("problem", ["mark", "damage"])
+def test_a_refused_ledger_is_closed(
+    path: Path, clock: ControlledClock, monkeypatch: pytest.MonkeyPatch, problem: str
+) -> None:
+    connections = []
+
+    def connect(*args: Any) -> sqlite3.Connection:
+        connections.append(_connect(*args))
+        return connections[-1]
+
+    monkeypatch.setattr("freelunch.ledger.store._connect", connect)
+    if problem == "damage":
+        with raw(path) as connection:
+            connection.execute("CREATE TABLE extra (x)")
+    with pytest.raises((MarkMismatchError, UnreadableLedgerError)):
+        open_ledger_for_model(path, clock, real_provider=True)
+    [connection] = connections
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        connection.execute("SELECT 1")
 
 
 def _change_protected(connection: sqlite3.Connection, table: str, *statements: str) -> None:
@@ -169,6 +213,7 @@ def _change_protected(connection: sqlite3.Connection, table: str, *statements: s
         ("INSERT INTO metadata VALUES ('test', 1)", "2 metadata rows"),
         ("DELETE FROM metadata", "0 metadata rows"),
         ("UPDATE metadata SET mark = 'other'", "mark is 'other'"),
+        ("ALTER TABLE metadata RENAME COLUMN mark TO other", "no such column"),
     ],
 )
 def test_wrong_metadata_makes_the_ledger_unreadable(
@@ -201,6 +246,77 @@ def test_a_changed_missing_or_extra_schema_entry_makes_the_ledger_unreadable(
         connection.executescript(statement)
     with pytest.raises(UnreadableLedgerError, match="schema differs"):
         open_ledger(path, clock)
+
+
+def test_text_from_the_file_is_escaped_in_the_error(path: Path, clock: ControlledClock) -> None:
+    with raw(path) as connection:
+        connection.executescript(
+            "DROP TABLE metadata; CREATE TABLE metadata (mark, schema_version);"
+            "INSERT INTO metadata VALUES ('test', char(27) || '[2J')"
+        )
+    with pytest.raises(UnreadableLedgerError) as caught:
+        open_ledger(path, clock)
+    assert chr(27) not in str(caught.value)
+
+
+@pytest.fixture
+def used(path: Path, clock: ControlledClock) -> Path:
+    """A ledger with an open call (4) and a cost (5), closed again."""
+    with open_ledger(path, clock) as ledger, ledger.write() as writer:
+        writer.reserve("a", 5)
+        writer.other_cost(9, ["2026-11", "2026-12"])
+        writer.stop("s")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("table", "statement", "message"),
+    [
+        ("entries", "DELETE FROM entries WHERE id = 4", "missing entries"),
+        ("entry_months", "DELETE FROM entry_months", "months do not add up"),
+        ("entry_months", "DELETE FROM entry_months WHERE month = '2026-11'", "months do not add"),
+        ("entry_months", "INSERT INTO entry_months VALUES (4, '2026-12', 5)", "months do not add"),
+        ("entries", "UPDATE entries SET amount_micro_usd = -5 WHERE id = 4", "damaged"),
+        ("entries", "UPDATE entries SET kind = 'other' WHERE id = 6", "damaged"),
+    ],
+)
+def test_missing_or_impossible_rows_make_the_ledger_unreadable(
+    used: Path, clock: ControlledClock, table: str, statement: str, message: str
+) -> None:
+    with raw(used) as connection:
+        _change_protected(connection, table, statement)
+    with pytest.raises(UnreadableLedgerError, match=message):
+        open_ledger(used, clock)
+
+
+@pytest.mark.parametrize("name", ["entries", "entries_call"])
+def test_a_page_that_lost_a_row_makes_the_ledger_unreadable(
+    used: Path, clock: ControlledClock, name: str
+) -> None:
+    with raw(used) as connection:
+        [page] = connection.execute(
+            "SELECT rootpage FROM sqlite_schema WHERE name = ?", (name,)
+        ).fetchone()
+        [page_size] = connection.execute("PRAGMA page_size").fetchone()
+    content = bytearray(used.read_bytes())
+    # Bytes 3 and 4 of a page hold its number of rows.
+    count = slice((page - 1) * page_size + 3, (page - 1) * page_size + 5)
+    content[count] = (int.from_bytes(content[count]) - 1).to_bytes(2)
+    used.write_bytes(content)
+    with pytest.raises(UnreadableLedgerError, match="damaged"):
+        open_ledger(used, clock)
+
+
+def test_a_ledger_damaged_after_opening_is_reported_as_unreadable(
+    path: Path, clock: ControlledClock
+) -> None:
+    with open_ledger(path, clock) as ledger:
+        with raw(path) as connection:
+            connection.executescript("DROP TABLE entry_months; DROP TABLE entries")
+        with pytest.raises(UnreadableLedgerError, match="no such table"):
+            ledger.entries()
+        with pytest.raises(UnreadableLedgerError, match="no such table"):
+            ledger.months(1)
 
 
 def test_a_missing_table_makes_the_ledger_unreadable(path: Path, clock: ControlledClock) -> None:
@@ -316,9 +432,23 @@ def test_a_busy_ledger_is_refused_after_a_bounded_wait(path: Path, clock: Contro
     with raw(path) as other, open_ledger(path, clock, busy_seconds=0.05) as ledger:
         other.execute("BEGIN IMMEDIATE")
         with pytest.raises(LedgerBusyError), ledger.write():
-            pytest.fail("the block started, and read the clock, without the write lock")
+            pytest.fail("the block started without the write lock")
         other.execute("COMMIT")
         assert len(ledger.entries()) == 3
+        assert ledger._connection.execute("PRAGMA busy_timeout").fetchone() == (50,)
+
+
+def test_the_clock_is_read_only_with_the_write_lock(path: Path) -> None:
+    class LockCheckingClock(ControlledClock):
+        def now(self) -> datetime:
+            with raw(path) as other:
+                other.execute("PRAGMA busy_timeout = 0")
+                with pytest.raises(sqlite3.OperationalError, match="locked"):
+                    other.execute("BEGIN IMMEDIATE")
+            return super().now()
+
+    with open_ledger(path, LockCheckingClock()) as ledger, ledger.write() as writer:
+        writer.stop("s")
 
 
 def test_a_ledger_locked_by_a_commit_is_busy_and_not_unreadable(

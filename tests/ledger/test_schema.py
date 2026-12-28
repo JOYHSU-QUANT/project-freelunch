@@ -1,5 +1,6 @@
 """The database itself enforces the rules, proved with plain SQL that skips the ledger module."""
 
+import contextlib
 import hashlib
 import sqlite3
 from pathlib import Path
@@ -8,12 +9,12 @@ from typing import Any
 import pytest
 
 from freelunch.ledger import Kind
-from freelunch.ledger.schema import CURRENT_VERSION, expected_schema
+from freelunch.ledger.schema import CURRENT_VERSION, TABLES, expected_schema
 from tests.ledger.conftest import insert_entry, raw
 
 # The SHA-256 of each version's schema. A changed schema needs a new CURRENT_VERSION and a new
 # line here. Never edit the line of a version that is already merged.
-SCHEMAS = {1: "5e77ee3b03d514d4c04dfc897eea727bed82ea225e05a98aaeac54611aee7979"}
+SCHEMAS = {1: "71c8d83af082ab63c0aab2530430557296988dce36fecd3a07882dda1fd2b735"}
 
 SHA = "a" * 64
 LINE = {"line_file": "main.db.unrecorded", "line_number": 1, "line_sha256": SHA}
@@ -92,6 +93,8 @@ def test_every_kind_has_a_valid_example() -> None:
         ("stop", {"written_at": "2026-12-25T03:15:00.123456+00:00"}, "CHECK"),
         ("stop", {"written_at": "9999-99-99T99:99:99.999999Z"}, "CHECK"),
         ("stop", {"written_at": "2027-02-29T00:00:00.000000Z"}, "CHECK"),
+        ("stop", {"written_at": "2026-12-24T24:00:00.000000Z"}, "CHECK"),
+        ("stop", {"reserved_micro_usd": 1}, "above its reservation"),
         ("stop", {"reason": None}, "needs a reason"),
         ("resume", {"reason": None}, "needs a reason"),
         ("block", {"reason": None}, "needs a reason"),
@@ -113,18 +116,18 @@ def test_every_kind_has_a_valid_example() -> None:
         ("settlement", {"line_number": None}, "file, number, and hash"),
         ("settlement", {"line_sha256": None}, "file, number, and hash"),
         ("settlement", {"line_number": 0}, "CHECK"),
+        ("settlement", {"line_file": " "}, "CHECK"),
         ("settlement", {"line_sha256": "A" * 64}, "CHECK"),
         ("settlement", {"line_sha256": "a" * 63}, "CHECK"),
         ("settlement", {"conversion": "x"}, "conversion"),
         ("other_cost", LINE, "unrecorded-cost line"),
-        ("other_cost", {"amount_micro_usd": 0}, "months must add up|above zero"),
         ("other_cost", {"amount_micro_usd": 2}, "months must add up"),
         ("other_cost", {"original_id": 6}, "months of its original|names its original"),
         ("opening_spend", {"daily_micro_usd": None}, "daily portion"),
         ("opening_spend", {"daily_micro_usd": 6}, "daily portion"),
         ("opening_spend", {"daily_micro_usd": -1}, "daily portion"),
         ("credit_purchase", {"daily_micro_usd": 1}, "daily portion"),
-        ("credit_purchase", {"amount_micro_usd": 0}, "above zero"),
+        ("credit_purchase", {"conversion": " "}, "CHECK"),
         ("block", {"amount_micro_usd": 10}, "above its reservation"),
         ("block", {"reserved_micro_usd": 9}, "match the reservation"),
         ("block", {"reserved_micro_usd": None}, "match the reservation"),
@@ -183,6 +186,33 @@ def test_no_entry_can_make_a_month_count_below_zero(db: sqlite3.Connection, kind
     original = {"original_id": 9} if kind in ("refund", "correction") else {}
     with pytest.raises(sqlite3.IntegrityError, match="below zero"):
         insert_entry(db, kind=kind, amount_micro_usd=3, **original)
+
+
+@pytest.mark.parametrize("kind", ["other_cost", "income", "refund", "credit_purchase"])
+def test_money_entered_by_a_human_must_be_above_zero(db: sqlite3.Connection, kind: str) -> None:
+    fields, month = VALID[kind]
+    with pytest.raises(sqlite3.IntegrityError, match="must be above zero"):
+        _insert(db, kind, fields | {"amount_micro_usd": 0}, None if month is None else 0)
+
+
+def test_only_the_correction_of_a_settlement_can_name_an_unrecorded_cost_line(
+    db: sqlite3.Connection,
+) -> None:
+    fields = {"original_id": 6, "amount_micro_usd": 1} | LINE
+    with pytest.raises(sqlite3.IntegrityError, match="only the correction of a settlement"):
+        _insert(db, "correction", fields, 1)
+    db.rollback()
+    _insert(db, "correction", fields | {"original_id": 5}, 1)
+
+
+def test_months_and_metadata_store_only_integers(db: sqlite3.Connection) -> None:
+    db.execute("BEGIN")
+    with pytest.raises(sqlite3.IntegrityError, match="REAL"):
+        db.execute("INSERT INTO entry_months VALUES (9, '2026-12', 0.5)")
+    with contextlib.closing(sqlite3.connect(":memory:")) as empty:
+        empty.execute(TABLES[0])
+        with pytest.raises(sqlite3.IntegrityError, match="REAL"):
+            empty.execute("INSERT INTO metadata VALUES ('test', 1.5)")
 
 
 def test_a_settlement_cannot_count_in_another_month_than_its_reservation(

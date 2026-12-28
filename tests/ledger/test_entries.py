@@ -7,16 +7,17 @@ from pathlib import Path
 import pytest
 
 from freelunch.ledger import (
+    ClockBehindError,
     Entry,
     Kind,
     Ledger,
     LedgerWriteError,
     Mark,
-    Overrun,
     RejectedEntryError,
     UnrecordedLine,
     open_ledger,
 )
+from freelunch.ledger.store import OVERRUN
 from tests.ledger.conftest import START, ControlledClock
 
 QUARTER = ["2026-10", "2026-11", "2026-12"]
@@ -49,12 +50,11 @@ def test_every_kind_of_entry_stores_what_it_was_given(ledger: Ledger) -> None:
         writer.opening_spend(70, 20)
         writer.reserve("a", 10)
         settlement = writer.settle("a", 12, line=LINE, reason="found later")
-        writer.block("overrun", Overrun("a", reserved_micro_usd=10, cost_micro_usd=12))
         cost = writer.other_cost(9, ["2026-12"], reason="domain", conversion="EUR 8, ECB")
         writer.income(5, ["2026-12"], reason="sale", conversion="EUR 4, ECB")
         writer.refund(cost, 4, reason="returned", conversion="EUR 3, ECB")
         writer.credit_purchase(100, reason="credit", conversion="EUR 90, ECB")
-        writer.correct(settlement, 11, line=LINE, reason="typo")
+        writer.correct(settlement, 9, line=LINE, reason="typo")
         writer.stop("s")
         writer.resume("r")
         writer.block("b")
@@ -64,7 +64,7 @@ def test_every_kind_of_entry_stores_what_it_was_given(ledger: Ledger) -> None:
         Entry(4, Kind.OPENING_SPEND, START, amount_micro_usd=70, daily_micro_usd=20),
         Entry(5, Kind.RESERVATION, START, "a", 10),
         Entry(6, Kind.SETTLEMENT, START, "a", 12, reason="found later", **line),  # type: ignore[arg-type]
-        Entry(7, Kind.BLOCK, START, "a", 12, reserved_micro_usd=10, reason="overrun"),
+        Entry(7, Kind.BLOCK, START, "a", 12, reserved_micro_usd=10, reason=OVERRUN),
         Entry(8, Kind.OTHER_COST, START, None, 9, reason="domain", conversion="EUR 8, ECB"),
         Entry(9, Kind.INCOME, START, None, 5, reason="sale", conversion="EUR 4, ECB"),
         Entry(
@@ -80,7 +80,7 @@ def test_every_kind_of_entry_stores_what_it_was_given(ledger: Ledger) -> None:
         Entry(
             11, Kind.CREDIT_PURCHASE, START, None, 100, reason="credit", conversion="EUR 90, ECB"
         ),
-        Entry(12, Kind.CORRECTION, START, None, -1, original_id=6, reason="typo", **line),  # type: ignore[arg-type]
+        Entry(12, Kind.CORRECTION, START, None, -3, original_id=6, reason="typo", **line),  # type: ignore[arg-type]
         Entry(13, Kind.STOP, START, reason="s"),
         Entry(14, Kind.RESUME, START, reason="r"),
         Entry(15, Kind.BLOCK, START, reason="b"),
@@ -92,7 +92,7 @@ def test_every_kind_of_entry_stores_what_it_was_given(ledger: Ledger) -> None:
         {"2026-12": 9},
         {"2026-12": 5},
         {"2026-12": 4},
-        {"2026-12": -1},
+        {"2026-12": -3},
     ]
 
 
@@ -118,10 +118,10 @@ def test_a_rejected_entry_undoes_its_whole_transaction(ledger: Ledger) -> None:
 
 def test_catching_a_rejection_inside_the_transaction_still_undoes_it(ledger: Ledger) -> None:
     before = ledger.entries()
-    with pytest.raises(LedgerWriteError, match="undone"), ledger.write() as writer:
+    with pytest.raises(RejectedEntryError, match="no reservation"), ledger.write() as writer:
         writer.reserve("a", 10)
-        with pytest.raises(RejectedEntryError, match="match the reservation"):
-            writer.block("overrun", Overrun("a", reserved_micro_usd=9, cost_micro_usd=12))
+        with pytest.raises(RejectedEntryError, match="no reservation"):
+            writer.settle("b", 12)
         with pytest.raises(LedgerWriteError, match="had an entry rejected"):
             writer.stop("too late")
     assert ledger.entries() == before
@@ -132,9 +132,10 @@ def test_catching_an_error_before_the_insert_still_undoes_the_transaction(
     ledger: Ledger, step: str
 ) -> None:
     cost = _cost(ledger, 5, ["2026-12"])
-    with pytest.raises(LedgerWriteError, match="undone"), ledger.write() as writer:
+    error = TypeError if step == "wrong type" else RejectedEntryError
+    with pytest.raises(error), ledger.write() as writer:
         writer.stop("s")
-        with pytest.raises((RejectedEntryError, TypeError)):
+        with pytest.raises(error):
             if step == "no month":
                 writer.other_cost(5, [])
             elif step == "too large":
@@ -174,7 +175,7 @@ def test_a_control_without_a_reason_is_rejected(ledger: Ledger, reason: str) -> 
 
 def test_a_time_before_the_latest_entry_is_rejected(ledger: Ledger, clock: ControlledClock) -> None:
     clock.advance(microseconds=-1)
-    with pytest.raises(RejectedEntryError, match="earlier than the latest"):
+    with pytest.raises(ClockBehindError, match="earlier than the latest"):
         _cost(ledger, 1, ["2026-12"])
     clock.advance(microseconds=1)
     assert _cost(ledger, 1, ["2026-12"]) == 4
@@ -209,6 +210,8 @@ def test_a_clock_that_is_not_utc_is_refused(
 def test_an_amount_that_is_not_an_integer_is_refused(ledger: Ledger, amount: object) -> None:
     with pytest.raises(TypeError, match="micro-USD"), ledger.write() as writer:
         writer.reserve("a", amount)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="micro-USD"), ledger.write() as writer:
+        writer.opening_spend(5, amount)  # type: ignore[arg-type]
     cost = _cost(ledger, 5, ["2026-12"])
     with pytest.raises(TypeError, match="micro-USD"):
         _correct(ledger, cost, amount)  # type: ignore[arg-type]
@@ -262,6 +265,44 @@ def test_a_correction_below_zero_is_rejected(ledger: Ledger) -> None:
         settlement = writer.settle("a", 8)
     with pytest.raises(RejectedEntryError, match="below zero"):
         _correct(ledger, settlement, -1)
+
+
+@pytest.mark.parametrize(("cost", "blocks"), [(9, 0), (10, 0), (11, 1)])
+def test_a_settlement_above_its_reservation_also_blocks(
+    ledger: Ledger, cost: int, blocks: int
+) -> None:
+    with ledger.write() as writer:
+        writer.reserve("a", 10)
+        settlement = writer.settle("a", cost)
+    assert ledger.entries()[settlement - 1].kind is Kind.SETTLEMENT
+    assert (
+        ledger.entries()[settlement:]
+        == [Entry(6, Kind.BLOCK, START, "a", cost, reserved_micro_usd=10, reason=OVERRUN)] * blocks
+    )
+
+
+@pytest.mark.parametrize(("cost", "blocks"), [(7, 0), (10, 0), (11, 1)])
+def test_a_corrected_settlement_above_its_reservation_also_blocks(
+    ledger: Ledger, cost: int, blocks: int
+) -> None:
+    with ledger.write() as writer:
+        writer.reserve("a", 10)
+        settlement = writer.settle("a", 8)
+        correction = writer.correct(settlement, cost)
+    assert ledger.entries()[correction - 1].amount_micro_usd == cost - 8
+    assert (
+        ledger.entries()[correction:]
+        == [Entry(7, Kind.BLOCK, START, "a", cost, reserved_micro_usd=10, reason=OVERRUN)] * blocks
+    )
+
+
+def test_income_can_be_refunded_and_corrected(ledger: Ledger) -> None:
+    with ledger.write() as writer:
+        income = writer.income(100, QUARTER)
+        refund = writer.refund(income, 50)
+        correction = writer.correct(income, 101)
+    assert ledger.months(refund) == {"2026-10": 18, "2026-11": 16, "2026-12": 16}
+    assert ledger.months(correction) == {"2026-10": 0, "2026-11": 1, "2026-12": 0}
 
 
 @pytest.mark.parametrize("target", ["stop", "correction", "missing"])

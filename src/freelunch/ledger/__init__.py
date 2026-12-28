@@ -1,6 +1,7 @@
 """The append-only money ledger. See docs/ledger.md for its rules."""
 
 from freelunch.ledger.errors import (
+    ClockBehindError,
     InvalidLedgerNameError,
     LedgerBusyError,
     LedgerError,
@@ -16,7 +17,6 @@ from freelunch.ledger.schema import Kind, Mark
 from freelunch.ledger.store import (
     Entry,
     Ledger,
-    Overrun,
     UnrecordedLine,
     Writer,
     create_ledger,
@@ -25,6 +25,7 @@ from freelunch.ledger.store import (
 )
 
 __all__ = [
+    "ClockBehindError",
     "Entry",
     "InvalidLedgerNameError",
     "Kind",
@@ -36,7 +37,6 @@ __all__ = [
     "Mark",
     "MarkMismatchError",
     "MissingLedgerError",
-    "Overrun",
     "RejectedEntryError",
     "UnreadableLedgerError",
     "UnrecordedLine",

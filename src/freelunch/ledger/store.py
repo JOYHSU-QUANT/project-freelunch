@@ -14,6 +14,7 @@ from typing import Any, Concatenate, Literal, Self
 
 from freelunch.clock import UtcClock
 from freelunch.ledger.errors import (
+    ClockBehindError,
     LedgerBusyError,
     LedgerError,
     LedgerExistsError,
@@ -26,6 +27,7 @@ from freelunch.ledger.errors import (
 from freelunch.ledger.money import check_micro_usd, split
 from freelunch.ledger.paths import check_file_name
 from freelunch.ledger.schema import (
+    COUNTED_KINDS,
     CURRENT_VERSION,
     TABLES,
     TRIGGERS,
@@ -37,6 +39,18 @@ from freelunch.ledger.schema import (
 
 BUSY_SECONDS = 5.0
 NEW_LEDGER = "new ledger"  # The reason of the stop and block every ledger starts with.
+OVERRUN = "the call cost more than its reservation"  # The reason of an automatic block.
+_DAMAGE_CHECKS = (  # Queries that return a row only for a damaged ledger.
+    ("PRAGMA foreign_key_check", "it has rows that refer to a missing entry"),
+    ("SELECT 1 WHERE (SELECT count(*) <> max(id) FROM entries)", "it has missing entries"),
+    (
+        "SELECT 1 FROM entries LEFT JOIN"
+        " (SELECT entry_id, sum(amount_micro_usd) AS total FROM entry_months GROUP BY entry_id)"
+        " ON entry_id = id WHERE total IS NOT"
+        f" CASE WHEN kind IN ({COUNTED_KINDS}) THEN amount_micro_usd END",
+        "it has an entry whose months do not add up to its amount",
+    ),
+)
 _COMPANIONS = ("-journal", "-wal", "-shm")  # What SQLite may leave beside a ledger.
 
 
@@ -73,15 +87,6 @@ class UnrecordedLine:
     sha256: str
 
 
-@dataclass(frozen=True)
-class Overrun:
-    """A call that cost more than its reservation."""
-
-    call_id: str
-    reserved_micro_usd: int
-    cost_micro_usd: int
-
-
 def utc_text(now: datetime) -> str:
     """The one text format for times, which sorts in time order."""
     if now.utcoffset() != timedelta(0):
@@ -109,12 +114,16 @@ def _errors_as(otherwise: type[LedgerError]) -> Iterator[None]:
 
 
 class Ledger:
-    """An open ledger. Get one from `open_ledger`, and close it or use it in a `with`."""
+    """An open ledger. Only `open_ledger` makes one. Close it or use it in a `with`."""
 
     def __init__(self, connection: sqlite3.Connection, clock: UtcClock, mark: Mark) -> None:
         self._connection = connection
         self._clock = clock
-        self.mark = mark
+        self._mark = mark
+
+    @property
+    def mark(self) -> Mark:
+        return self._mark
 
     def __enter__(self) -> Self:
         return self
@@ -158,9 +167,9 @@ class Ledger:
                 try:
                     yield writer
                 finally:
-                    usable, writer.usable = writer.usable, False
-                if not usable:
-                    raise LedgerWriteError("an entry was rejected, so the transaction is undone")
+                    writer._ended = True
+                if writer._failure is not None:  # The caller caught it.
+                    raise writer._failure
                 self._connection.execute("COMMIT")
             except BaseException:
                 self._connection.rollback()
@@ -170,17 +179,18 @@ class Ledger:
 def _whole_entry[**P](
     method: Callable[Concatenate["Writer", P], int],
 ) -> Callable[Concatenate["Writer", P], int]:
-    """Leave the writer unusable if any part of adding an entry fails."""
+    """Remember a failure in any part of adding an entry, so the transaction cannot commit."""
 
     @functools.wraps(method)
     def add(self: "Writer", /, *args: P.args, **kwargs: P.kwargs) -> int:
-        if not self.usable:
+        if self._ended or self._failure is not None:
             raise LedgerWriteError("this transaction has ended or had an entry rejected")
-        self.usable = False
-        with _errors_as(LedgerWriteError):
-            entry_id = method(self, *args, **kwargs)
-        self.usable = True
-        return entry_id
+        try:
+            with _errors_as(LedgerWriteError):
+                return method(self, *args, **kwargs)
+        except BaseException as error:
+            self._failure = error
+            raise
 
     return add
 
@@ -188,14 +198,15 @@ def _whole_entry[**P](
 class Writer:
     """Appends entries within one transaction. Every method returns the new entry's ID.
 
-    The database rejects an entry that breaks a rule. That undoes the whole transaction, even
-    if the caller catches the error.
+    Only `Ledger.write` makes one. The database rejects an entry that breaks a rule. That undoes
+    the whole transaction, and `write` raises the error again if the caller caught it.
     """
 
     def __init__(self, connection: sqlite3.Connection, now: str) -> None:
         self._connection = connection
-        self.now = now
-        self.usable = True
+        self._now = now
+        self._ended = False
+        self._failure: BaseException | None = None
 
     @_whole_entry
     def opening_spend(self, month_micro_usd: int, day_micro_usd: int) -> int:
@@ -217,20 +228,21 @@ class Writer:
         line: UnrecordedLine | None = None,
         reason: str | None = None,
     ) -> int:
-        """What a call cost, in the UTC month of its reservation."""
-        reserved = self._connection.execute(
-            "SELECT substr(written_at, 1, 7) FROM entries"
-            " WHERE kind = 'reservation' AND call_id = ?",
-            (call_id,),
-        ).fetchone()
-        return self._append(
+        """What a call cost, in the UTC month of its reservation.
+
+        A cost above the reservation also appends a block.
+        """
+        reservation = self._reservation(call_id)
+        entry_id = self._append(
             Kind.SETTLEMENT,
-            {reserved[0]: micro_usd} if reserved else {},
+            {reservation[0]: micro_usd} if reservation else {},
             line=line,
             call_id=call_id,
             amount_micro_usd=micro_usd,
             reason=reason,
         )
+        self._block_overrun(call_id, micro_usd)
+        return entry_id
 
     @_whole_entry
     def other_cost(
@@ -312,18 +324,22 @@ class Writer:
     ) -> int:
         """Append the difference that makes an entry count as `correct_micro_usd`.
 
-        Each month ends with what it would hold had the correct amount been entered first.
+        Each month ends with what it would hold had the correct amount been entered first. A
+        corrected settlement above its reservation also appends a block.
         """
         check_micro_usd(correct_micro_usd)
         counted = self._counted_months(original_id)
-        refunded = self._connection.execute(
-            "SELECT original_id FROM entries WHERE id = ? AND kind = 'refund'", (original_id,)
-        ).fetchone()
+        original: tuple[Any, ...] = self._connection.execute(
+            "SELECT kind, call_id, original_id FROM entries WHERE id = ?", (original_id,)
+        ).fetchone() or (None, None, None)
+        [kind, call_id, refunded_id] = original
         weights = (
-            self._refund_weights(refunded[0], counted) if refunded else dict.fromkeys(counted, 1)
+            self._refund_weights(refunded_id, counted)
+            if kind == Kind.REFUND
+            else dict.fromkeys(counted, 1)
         )
         target = split(correct_micro_usd, weights)
-        return self._append(
+        entry_id = self._append(
             Kind.CORRECTION,
             {month: target[month] - counted[month] for month in counted},
             line=line,
@@ -332,6 +348,8 @@ class Writer:
             reason=reason,
             conversion=conversion,
         )
+        self._block_overrun(call_id, correct_micro_usd)
+        return entry_id
 
     @_whole_entry
     def stop(self, reason: str) -> int:
@@ -342,16 +360,8 @@ class Writer:
         return self._append(Kind.RESUME, reason=reason)
 
     @_whole_entry
-    def block(self, reason: str, overrun: Overrun | None = None) -> int:
-        if overrun is None:
-            return self._append(Kind.BLOCK, reason=reason)
-        return self._append(
-            Kind.BLOCK,
-            reason=reason,
-            call_id=overrun.call_id,
-            reserved_micro_usd=overrun.reserved_micro_usd,
-            amount_micro_usd=overrun.cost_micro_usd,
-        )
+    def block(self, reason: str) -> int:
+        return self._append(Kind.BLOCK, reason=reason)
 
     @_whole_entry
     def lift(self, reason: str) -> int:
@@ -374,16 +384,41 @@ class Writer:
         for name, value in fields.items():
             if name.endswith("_micro_usd"):
                 check_micro_usd(value)
-        [entry_id] = self._connection.execute(
-            "SELECT coalesce(max(id), 0) + 1 FROM entries"
-        ).fetchone()
+        [latest_id, latest_time] = self._connection.execute(
+            "SELECT id, written_at FROM entries ORDER BY id DESC LIMIT 1"
+        ).fetchone() or (0, "")
+        if self._now < latest_time:
+            raise ClockBehindError(
+                f"the time {self._now} is earlier than the latest entry's, {latest_time}"
+            )
+        entry_id = latest_id + 1
         self._connection.executemany(
             "INSERT INTO entry_months VALUES (?, ?, ?)",
             [(entry_id, month, amount) for month, amount in (months or {}).items()],
         )
-        entry = Entry(entry_id, kind, self.now, **fields)
+        entry = Entry(entry_id, kind, self._now, **fields)
         self._connection.execute(_INSERT, dataclasses.asdict(entry))
         return entry.id
+
+    def _reservation(self, call_id: str | None) -> tuple[str, int] | None:
+        """The UTC month and amount of a call's reservation."""
+        row: tuple[str, int] | None = self._connection.execute(
+            "SELECT substr(written_at, 1, 7), amount_micro_usd FROM entries"
+            " WHERE kind = 'reservation' AND call_id = ?",
+            (call_id,),
+        ).fetchone()
+        return row
+
+    def _block_overrun(self, call_id: str | None, cost_micro_usd: int) -> None:
+        reservation = self._reservation(call_id)
+        if reservation and cost_micro_usd > reservation[1]:
+            self._append(
+                Kind.BLOCK,
+                reason=OVERRUN,
+                call_id=call_id,
+                reserved_micro_usd=reservation[1],
+                amount_micro_usd=cost_micro_usd,
+            )
 
     def _counted_months(self, entry_id: int) -> dict[str, int]:
         """What an entry's stored months count for, with its corrections."""
@@ -474,15 +509,19 @@ def _verified_mark(connection: sqlite3.Connection) -> Mark:
         raise UnreadableLedgerError(f"it has {len(rows)} metadata rows instead of 1")
     [(mark, version)] = rows
     if version != CURRENT_VERSION:
-        raise UnreadableLedgerError(f"its schema version is {version}, not {CURRENT_VERSION}")
+        raise UnreadableLedgerError(f"its schema version is {version!r}, not {CURRENT_VERSION}")
     if tuple(schema_entries(connection)) != expected_schema():
         raise UnreadableLedgerError("its schema differs from the expected one")
     if mark not in Mark:
         raise UnreadableLedgerError(f"its mark is {mark!r}")
     if connection.execute("SELECT kind FROM entries WHERE id = 1").fetchone() != (Kind.CREATE,):
         raise UnreadableLedgerError("it has no create entry")
-    if connection.execute("PRAGMA foreign_key_check").fetchone():
-        raise UnreadableLedgerError("it has rows that refer to a missing entry")
+    [damage] = connection.execute("PRAGMA integrity_check(1)").fetchone()
+    if damage != "ok":
+        raise UnreadableLedgerError(f"it is damaged: {damage!r}")
+    for query, problem in _DAMAGE_CHECKS:
+        if connection.execute(query).fetchone():
+            raise UnreadableLedgerError(problem)
     return Mark(mark)
 
 
