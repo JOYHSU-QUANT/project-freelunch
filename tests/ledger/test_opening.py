@@ -19,6 +19,7 @@ from freelunch.ledger import (
     Mark,
     MarkMismatchError,
     MissingLedgerError,
+    RejectedEntryError,
     UnreadableLedgerError,
     create_ledger,
     ledger_path,
@@ -113,6 +114,11 @@ def test_creating_in_a_missing_folder_is_refused(tmp_path: Path, clock: Controll
     with pytest.raises(LedgerWriteError, match="cannot create"):
         create_ledger(tmp_path / "missing" / "new.db", clock, Mark.TEST)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_creating_with_an_unknown_mark_is_rejected(tmp_path: Path, clock: ControlledClock) -> None:
+    with pytest.raises(RejectedEntryError, match="CHECK"):
+        create_ledger(tmp_path / "new.db", clock, "other")  # type: ignore[arg-type]
 
 
 def test_an_interrupted_creation_leaves_an_unreadable_file(tmp_path: Path) -> None:
@@ -465,6 +471,18 @@ def test_a_commit_that_stays_busy_keeps_nothing(path: Path, clock: ControlledClo
         with ledger.write() as writer:
             writer.stop("in time")
         assert ledger.entries()[-1].reason == "in time"
+
+
+def test_a_failed_rollback_is_a_write_error(path: Path, clock: ControlledClock) -> None:
+    class FailingConnection(sqlite3.Connection):
+        def rollback(self) -> None:
+            raise sqlite3.OperationalError("disk I/O error")
+
+    with open_ledger(path, clock, connection_type=FailingConnection) as ledger:
+        with pytest.raises(LedgerWriteError, match="disk I/O error"), ledger.write():
+            raise RuntimeError("the caller failed first")
+    with open_ledger(path, clock) as ledger:
+        assert len(ledger.entries()) == 3
 
 
 def test_the_clock_is_read_only_with_the_write_lock(path: Path) -> None:
