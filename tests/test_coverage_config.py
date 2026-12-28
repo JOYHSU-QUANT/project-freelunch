@@ -1,13 +1,11 @@
 """The coverage settings exclude only the lines they are meant for and measure child processes."""
 
-import os
-import shutil
-import subprocess
-import sys
 from pathlib import Path
 
 import coverage
 import pytest
+
+from tests.conftest import run_inner_pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -72,28 +70,12 @@ def m() -> None:
 
 
 def test_code_run_only_in_a_spawned_worker_is_covered(tmp_path: Path) -> None:
-    # A separate project with the real settings, conftest, and worker entry point, so the
-    # result does not depend on whether this run itself measures coverage.
-    package, tests = tmp_path / "src" / "freelunch", tmp_path / "tests"
+    # In a separate project, so the result does not depend on whether this run measures coverage.
+    package = tmp_path / "src" / "freelunch"
     package.mkdir(parents=True)
-    tests.mkdir()
-    shutil.copy(ROOT / "pyproject.toml", tmp_path)
-    for name in ("__init__.py", "conftest.py", "worker.py"):
-        shutil.copy(ROOT / "tests" / name, tests)
     (package / "__init__.py").write_text("", encoding="utf-8")
     (package / "sample.py").write_text(WORKER_MODULE, encoding="utf-8")
-    (tests / "test_sample.py").write_text(WORKER_TEST, encoding="utf-8")
-
-    # This run's own coverage and pytest variables would point the inner run back at it.
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("COV", "PYTEST"))}
-    run = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "--cov", "--cov-fail-under=100"],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    run = run_inner_pytest(tmp_path, WORKER_TEST, "--cov", "--cov-fail-under=100")
     # Only the worker calls the sample function, so without its data coverage is below 100%.
     assert run.returncode == 0, run.stdout + run.stderr
 

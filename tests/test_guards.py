@@ -10,7 +10,12 @@ from socket import getaddrinfo
 
 import pytest
 
-from tests.conftest import NetworkBlockedError, pin_coverage_file, remove_unwritten_reports
+from tests.conftest import (
+    NetworkBlockedError,
+    pin_coverage_file,
+    remove_unwritten_reports,
+    run_inner_pytest,
+)
 from tests.worker import CONTEXT, exit_code, fail_for_unchecked_workers, start_worker
 
 # 192.0.2.1 is reserved for documentation (RFC 5737), so it is never a real server.
@@ -144,6 +149,10 @@ def test_a_spawned_worker_can_open_an_event_the_test_did_not_keep() -> None:
     assert exit_code(start_worker(_set, CONTEXT.Event())) == 0
 
 
+def _return() -> None:
+    pass
+
+
 def _hang() -> None:
     threading.Event().wait(60)
 
@@ -160,6 +169,34 @@ def test_a_worker_whose_exit_code_is_never_read_is_killed_and_fails_the_test() -
     with pytest.raises(pytest.fail.Exception, match=process.name):
         fail_for_unchecked_workers()
     assert process.exitcode is not None
+
+
+def test_a_closed_worker_whose_exit_code_is_never_read_fails_only_its_own_test() -> None:
+    process = start_worker(_return)
+    process.join(30)
+    process.close()
+    with pytest.raises(pytest.fail.Exception, match=process.name):
+        fail_for_unchecked_workers()
+    fail_for_unchecked_workers()
+
+
+FORGETFUL_TEST = """\
+from tests.worker import start_worker
+
+
+def _return() -> None:
+    pass
+
+
+def test_forgets_its_worker() -> None:
+    start_worker(_return)
+"""
+
+
+def test_every_test_is_checked_for_unread_workers(tmp_path: Path) -> None:
+    run = run_inner_pytest(tmp_path, FORGETFUL_TEST)
+    assert run.returncode == 1, run.stdout + run.stderr
+    assert "the test never read the exit code of" in run.stdout
 
 
 def test_each_test_runs_in_its_own_directory(tmp_path: Path) -> None:

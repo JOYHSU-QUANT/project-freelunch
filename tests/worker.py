@@ -6,6 +6,7 @@ child imports the test's own module, so that module cannot keep an unguarded cop
 socket function.
 """
 
+import contextlib
 import multiprocessing
 from collections.abc import Callable
 from multiprocessing.context import SpawnProcess
@@ -75,9 +76,11 @@ def exit_code(process: SpawnProcess, timeout: float = 30) -> int:
 def fail_for_unchecked_workers() -> None:
     """Fail the test if it never read a worker's exit code, which would hide a crash or hang."""
     unchecked = list(_UNCHECKED)
+    # Cleared first, so an error below cannot blame the next test for these workers.
+    _UNCHECKED.clear()
     for process in unchecked:
-        _kill(process)
-        del _UNCHECKED[process]
+        with contextlib.suppress(ValueError):  # The test closed it, so it has ended.
+            _kill(process)
     if unchecked:
         names = ", ".join(process.name for process in unchecked)
         pytest.fail(f"the test never read the exit code of {names}; call exit_code")

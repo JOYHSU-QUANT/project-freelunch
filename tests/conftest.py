@@ -2,7 +2,10 @@
 
 import ipaddress
 import os
+import shutil
 import socket
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -97,6 +100,27 @@ def remove_unwritten_reports(rootpath: Path, junit: str | None, coverage: bool) 
         (rootpath / ".pytest-results.xml").unlink(missing_ok=True)
     if not coverage:
         (rootpath / ".coverage").unlink(missing_ok=True)
+
+
+def run_inner_pytest(project: Path, test: str, *options: str) -> subprocess.CompletedProcess[str]:
+    """Run one test file in a separate project with the real settings, conftest, and workers."""
+    here = Path(__file__).resolve().parent
+    tests = project / "tests"
+    tests.mkdir()
+    shutil.copy(here.parent / "pyproject.toml", project)
+    for name in ("__init__.py", "conftest.py", "worker.py"):
+        shutil.copy(here / name, tests)
+    (tests / "test_inner.py").write_text(test, encoding="utf-8")
+    # This run's own coverage and pytest variables would point the inner run back at it.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("COV", "PYTEST"))}
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", *options],
+        cwd=project,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
 
 
 _session_patch = pytest.MonkeyPatch()
