@@ -462,7 +462,8 @@ def _connect(
     )
     try:
         connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA synchronous = FULL")
+        # FULL could lose the latest commit if the power fails right after it.
+        connection.execute("PRAGMA synchronous = EXTRA")
         connection.execute("PRAGMA journal_mode = DELETE").fetchone()
     except BaseException:
         connection.close()
@@ -515,6 +516,18 @@ def create_ledger(path: Path, clock: UtcClock, mark: Mark) -> None:
             writer.block(NEW_LEDGER)
 
 
+def _snapshot(connection: sqlite3.Connection) -> bytes:
+    """The whole file as of one moment, while other connections may be committing."""
+    connection.execute("BEGIN")
+    # Reading takes the lock that keeps commits out. An empty file must stop here, because
+    # `serialize` would write to it.
+    if not connection.execute("SELECT 1 FROM sqlite_schema").fetchone():
+        raise UnreadableLedgerError("it is empty")
+    content = connection.serialize()
+    connection.execute("COMMIT")
+    return content
+
+
 def _verified_mark(connection: sqlite3.Connection) -> Mark:
     """The ledger's mark, once everything that makes a ledger unreadable is ruled out."""
     rows = connection.execute("SELECT mark, schema_version FROM metadata").fetchall()
@@ -556,7 +569,11 @@ def open_ledger(
     with _errors_as(UnreadableLedgerError):
         connection = _connect(path, "ro" if read_only else "rw", busy_seconds, connection_type)
         try:
-            return Ledger(connection, clock, _verified_mark(connection))
+            # On a read-only connection, SQLite's integrity check skips the CHECK constraints.
+            with contextlib.closing(sqlite3.connect(":memory:")) as copy:
+                copy.deserialize(_snapshot(connection))
+                mark = _verified_mark(copy)
+            return Ledger(connection, clock, mark)
         except BaseException:
             connection.close()
             raise
@@ -567,10 +584,11 @@ def open_ledger_for_model(
     clock: UtcClock,
     *,
     real_provider: bool,
+    busy_seconds: float = BUSY_SECONDS,
     connection_type: type[sqlite3.Connection] = sqlite3.Connection,
 ) -> Ledger:
     """Open the ledger for a run, which must have the mark its model needs."""
-    ledger = open_ledger(path, clock, connection_type=connection_type)
+    ledger = open_ledger(path, clock, busy_seconds=busy_seconds, connection_type=connection_type)
     needed = Mark.LIVE if real_provider else Mark.TEST
     if ledger.mark is not needed:
         ledger.close()

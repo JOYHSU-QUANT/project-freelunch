@@ -291,13 +291,14 @@ def used(path: Path, clock: ControlledClock) -> Path:
         ("entries", "UPDATE entries SET kind = 'other' WHERE id = 6", "damaged"),
     ],
 )
+@pytest.mark.parametrize("read_only", [False, True])
 def test_missing_or_impossible_rows_make_the_ledger_unreadable(
-    used: Path, clock: ControlledClock, table: str, statement: str, message: str
+    used: Path, clock: ControlledClock, table: str, statement: str, message: str, read_only: bool
 ) -> None:
     with raw(used) as connection:
         _change_protected(connection, table, statement)
     with pytest.raises(UnreadableLedgerError, match=message):
-        open_ledger(used, clock)
+        open_ledger(used, clock, read_only=read_only)
 
 
 @pytest.mark.parametrize("name", ["entries", "entries_call"])
@@ -387,7 +388,7 @@ def test_a_damaged_database_is_unreadable(path: Path, clock: ControlledClock) ->
 
 
 @pytest.mark.parametrize("read_only", [False, True])
-def test_every_connection_uses_the_rollback_journal_and_full_sync(
+def test_every_connection_uses_the_rollback_journal_and_extra_sync(
     path: Path, clock: ControlledClock, read_only: bool
 ) -> None:
     with open_ledger(path, clock, read_only=read_only) as ledger:
@@ -395,7 +396,7 @@ def test_every_connection_uses_the_rollback_journal_and_full_sync(
             ledger._connection.execute(f"PRAGMA {name}").fetchone()[0]
             for name in ("journal_mode", "synchronous", "foreign_keys")
         ]
-    assert settings == ["delete", 2, 1]
+    assert settings == ["delete", 3, 1]
 
 
 @pytest.mark.parametrize("read_only", [False, True])
@@ -509,6 +510,11 @@ def test_a_ledger_locked_by_a_commit_is_busy_and_not_unreadable(
         other.execute("BEGIN EXCLUSIVE")
         with pytest.raises(LedgerBusyError):
             open_ledger(path, clock, busy_seconds=0.05)
+
+
+def test_a_model_waits_only_as_long_as_it_is_told(path: Path, clock: ControlledClock) -> None:
+    with open_ledger_for_model(path, clock, real_provider=False, busy_seconds=0.05) as ledger:
+        assert ledger._connection.execute("PRAGMA busy_timeout").fetchone() == (50,)
 
 
 def _crash_during_a_write(path: str, now: str) -> None:

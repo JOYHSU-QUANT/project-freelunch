@@ -38,7 +38,8 @@ _MONTH = f"{_D * 4}-{_D * 2}"
 _TIME = f"{_MONTH}-{_D * 2}T{_D * 2}:{_D * 2}:{_D * 2}.{_D * 6}Z"
 _BLANKS = "' ' || char(9, 10, 13)"
 
-# The kinds that count toward success, so they store the months they count in.
+# The kinds that store the months they count in. Opening spend also counts toward success, in
+# the UTC month it was written.
 COUNTED_KINDS = "'settlement', 'correction', 'other_cost', 'income', 'refund'"
 
 TABLES = (

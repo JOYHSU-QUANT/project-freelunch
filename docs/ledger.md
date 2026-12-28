@@ -34,7 +34,7 @@ for modules, model calls, and errors.
 |---|---|
 | Open reservation | A reservation stays open until a settlement with the same call ID exists. |
 | Call period | Settlements and their corrections use the reservation's UTC day and month, whenever they are written. |
-| Stored months | A settlement stores its reservation's UTC month. Other costs and income store the months they cover. |
+| Stored months | A settlement stores its reservation's UTC month. Other costs and income store the months they cover. Opening spend stores none and counts in the UTC month it was written. |
 | Corrections | Append a signed difference that references the original entry and counts in the same months. A zero difference is valid only when it names an unrecorded-cost line. |
 | Corrected months | Split the correct total as if it had been entered first, then store each month's difference. Correcting 100 to 101 over three months turns 34/33/33 into 34/34/33, so the correction stores 0/1/0. |
 | Correctable entries | Only settlements, other costs, income, and refunds can be corrected. |
@@ -46,7 +46,7 @@ for modules, model calls, and errors.
 | Block | The latest block or lift controls the block. |
 | Independent controls | Stop and block never change each other or any total. |
 | Reasons | Stop, block, resume, and lift require a reason. |
-| Overrun block | A settlement or correction that leaves a call's cost above its reservation also appends a block, in the same transaction. Record the call ID, reservation, and actual cost with the reason. |
+| Overrun block | When a settlement or correction leaves a call's cost above its reservation, the `ledger` module, not a trigger, also appends a block in the same transaction. Record the call ID, reservation, and actual cost with the reason. |
 | Run lock | Resume and lift require it, but stop never does. |
 | Admin lock | Every `admin` write, stop included, takes `<name>.db.admin-lock` without waiting, so only one `admin` command writes at a time. A run never takes it, so stop works while the agent runs. |
 | When to lock | Create, replace, and restore hold it for the whole command. Stop takes it at once. Every other write takes the admin lock, then any run lock it needs, only after the human types `yes`, reads the state again, and releases both after the write, so a command waiting at its prompt never blocks stop. |
@@ -58,7 +58,7 @@ for modules, model calls, and errors.
 
 | Area | Rule |
 |---|---|
-| SQLite | Use `STRICT` tables and `synchronous=FULL`. |
+| SQLite | Use `STRICT` tables and `synchronous=EXTRA`, because with `FULL` a power failure on Linux can undo the latest commit. |
 | Append-only | Triggers reject updates, deletes, and replacement inserts, including `INSERT OR REPLACE`. |
 | Entry order | Number entries 1, 2, 3, and so on without gaps. |
 | Entry rules | Enforce them with constraints and triggers wherever SQLite can, so they hold for every writer. |

@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from freelunch.ledger import Kind
-from freelunch.ledger.schema import CURRENT_VERSION, TABLES, expected_schema
+from freelunch.ledger.schema import CURRENT_VERSION, TABLES, TRIGGERS, expected_schema
 from tests.ledger.conftest import insert_entry, raw
 
 # The SHA-256 of each version's schema. A changed schema needs a new CURRENT_VERSION and a new
@@ -213,6 +213,17 @@ def test_months_and_metadata_store_only_integers(db: sqlite3.Connection) -> None
         empty.execute(TABLES[0])
         with pytest.raises(sqlite3.IntegrityError, match="REAL"):
             empty.execute("INSERT INTO metadata VALUES ('test', 1.5)")
+
+
+def test_the_first_entry_must_be_a_create_entry() -> None:
+    with contextlib.closing(sqlite3.connect(":memory:")) as empty:
+        for statement in TABLES + TRIGGERS:
+            empty.execute(statement)
+        with pytest.raises(sqlite3.IntegrityError, match="the first entry"):
+            empty.execute(
+                "INSERT INTO entries (id, kind, written_at, reason)"
+                " VALUES (1, 'stop', '2026-12-24T03:15:00.123456Z', 'r')"
+            )
 
 
 def test_a_settlement_cannot_count_in_another_month_than_its_reservation(
