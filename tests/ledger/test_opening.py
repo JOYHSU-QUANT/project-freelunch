@@ -1,0 +1,361 @@
+"""Creating and opening a ledger, and everything that makes one unreadable."""
+
+import os
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from freelunch.ledger import (
+    InvalidLedgerNameError,
+    Kind,
+    LedgerBusyError,
+    LedgerExistsError,
+    LedgerWriteError,
+    Mark,
+    MarkMismatchError,
+    MissingLedgerError,
+    UnreadableLedgerError,
+    create_ledger,
+    ledger_path,
+    open_ledger,
+    open_ledger_for_model,
+)
+from tests.ledger.conftest import START, ControlledClock, raw
+from tests.worker import exit_code, start_worker
+
+CRASH = 70
+
+
+@pytest.mark.parametrize("name", ["a", "0", "main-2_b", "a" * 64, "console", "com10"])
+def test_a_valid_name_gives_a_path_in_the_data_folder(name: str) -> None:
+    assert ledger_path(name) == Path("data") / f"{name}.db"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["", "A", "a" * 65, "-a", "_a", "a.b", "a/b", "../a", "a\n", "é", "con", "nul", "com0", "lpt9"],
+)
+def test_an_invalid_name_is_rejected(name: str) -> None:
+    with pytest.raises(InvalidLedgerNameError):
+        ledger_path(name)
+
+
+@pytest.mark.parametrize("name", ["main", "main.sqlite", "main.db.tmp", "Main.db", ".db"])
+def test_an_invalid_file_name_is_neither_created_nor_opened(
+    tmp_path: Path, clock: ControlledClock, name: str
+) -> None:
+    with pytest.raises(InvalidLedgerNameError):
+        create_ledger(tmp_path / name, clock, Mark.TEST)
+    assert list(tmp_path.iterdir()) == []
+    (tmp_path / name).touch()
+    with pytest.raises(InvalidLedgerNameError):
+        open_ledger(tmp_path / name, clock)
+
+
+@pytest.mark.parametrize("mark", Mark)
+def test_a_new_ledger_keeps_its_mark_and_starts_stopped_and_blocked(
+    tmp_path: Path, clock: ControlledClock, mark: Mark
+) -> None:
+    path = tmp_path / "new.db"
+    create_ledger(path, clock, mark)
+    assert [file.name for file in tmp_path.iterdir()] == ["new.db"]
+    with open_ledger(path, clock) as ledger:
+        assert ledger.mark is mark
+        entries = ledger.entries()
+    assert [entry.kind for entry in entries] == [Kind.CREATE, Kind.STOP, Kind.BLOCK]
+    assert {entry.written_at for entry in entries} == {START}
+
+
+def test_creating_over_an_existing_file_is_refused(path: Path, clock: ControlledClock) -> None:
+    before = path.read_bytes()
+    with pytest.raises(LedgerExistsError):
+        create_ledger(path, clock, Mark.TEST)
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("suffix", ["-journal", "-wal", "-shm"])
+def test_creating_beside_a_file_left_from_another_ledger_is_refused(
+    tmp_path: Path, clock: ControlledClock, suffix: str
+) -> None:
+    left = tmp_path / f"new.db{suffix}"
+    left.write_bytes(b"needed to recover the lost ledger")
+    with pytest.raises(LedgerExistsError, match="left from another ledger"):
+        create_ledger(tmp_path / "new.db", clock, Mark.TEST)
+    assert list(tmp_path.iterdir()) == [left]
+    assert left.read_bytes() == b"needed to recover the lost ledger"
+
+
+def test_creating_in_a_missing_folder_is_refused(tmp_path: Path, clock: ControlledClock) -> None:
+    with pytest.raises(LedgerWriteError, match="cannot create"):
+        create_ledger(tmp_path / "missing" / "new.db", clock, Mark.TEST)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_interrupted_creation_leaves_an_unreadable_file(tmp_path: Path) -> None:
+    class BrokenClock(ControlledClock):
+        def now(self) -> datetime:
+            raise OSError("no time")
+
+    path = tmp_path / "new.db"
+    with pytest.raises(OSError, match="no time"):
+        create_ledger(path, BrokenClock(), Mark.TEST)
+    with pytest.raises(UnreadableLedgerError):
+        open_ledger(path, ControlledClock())
+
+
+def test_a_missing_ledger_is_unreadable_and_not_created(
+    tmp_path: Path, clock: ControlledClock
+) -> None:
+    path = tmp_path / "missing.db"
+    with pytest.raises(MissingLedgerError, match="missing.db"):
+        open_ledger(path, clock)
+    assert issubclass(MissingLedgerError, UnreadableLedgerError)
+    assert list(tmp_path.iterdir()) == []
+
+
+@dataclass(frozen=True)
+class StandInModel:
+    """A model configuration with no client behind it, so no real API can be called."""
+
+    real_provider: bool
+
+
+@pytest.mark.parametrize(
+    ("mark", "model"),
+    [(Mark.TEST, StandInModel(real_provider=True)), (Mark.LIVE, StandInModel(real_provider=False))],
+)
+def test_a_model_cannot_use_a_ledger_with_the_other_mark(
+    tmp_path: Path, clock: ControlledClock, mark: Mark, model: StandInModel
+) -> None:
+    path = tmp_path / "new.db"
+    create_ledger(path, clock, mark)
+    with pytest.raises(MarkMismatchError):
+        open_ledger_for_model(path, clock, real_provider=model.real_provider)
+
+
+@pytest.mark.parametrize("mark", Mark)
+def test_a_model_can_use_a_ledger_with_its_own_mark(
+    tmp_path: Path, clock: ControlledClock, mark: Mark
+) -> None:
+    path = tmp_path / "new.db"
+    create_ledger(path, clock, mark)
+    with open_ledger_for_model(path, clock, real_provider=mark is Mark.LIVE) as ledger:
+        assert ledger.mark is mark
+
+
+def _change_protected(connection: sqlite3.Connection, table: str, *statements: str) -> None:
+    """Change a protected table, then put its triggers back so only the rows differ."""
+    triggers = connection.execute(
+        "SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ?", (table,)
+    ).fetchall()
+    connection.execute("PRAGMA ignore_check_constraints = ON")
+    for name, _ in triggers:
+        connection.execute(f"DROP TRIGGER {name}")
+    for statement in statements:
+        connection.execute(statement)
+    for _, sql in triggers:
+        connection.execute(sql)
+
+
+@pytest.mark.parametrize(
+    ("statement", "message"),
+    [
+        ("UPDATE metadata SET schema_version = 0", "schema version is 0"),
+        ("UPDATE metadata SET schema_version = 2", "schema version is 2"),
+        ("ALTER TABLE metadata DROP COLUMN schema_version", "no such column"),
+        ("INSERT INTO metadata VALUES ('test', 1)", "2 metadata rows"),
+        ("DELETE FROM metadata", "0 metadata rows"),
+        ("UPDATE metadata SET mark = 'other'", "mark is 'other'"),
+    ],
+)
+def test_wrong_metadata_makes_the_ledger_unreadable(
+    path: Path, clock: ControlledClock, statement: str, message: str
+) -> None:
+    with raw(path) as connection:
+        _change_protected(connection, "metadata", statement)
+    with pytest.raises(UnreadableLedgerError, match=message):
+        open_ledger(path, clock)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "DROP TRIGGER entries_no_update",
+        "DROP TABLE entry_months",
+        "CREATE TABLE extra (x)",
+        "CREATE INDEX extra ON entries (kind)",
+        "DROP INDEX entries_call",
+        "CREATE VIEW extra AS SELECT 1",
+        "ALTER TABLE entries ADD COLUMN extra TEXT",
+        "DROP TRIGGER entries_no_delete;"
+        "CREATE TRIGGER entries_no_delete BEFORE DELETE ON entries BEGIN SELECT 1; END",
+    ],
+)
+def test_a_changed_missing_or_extra_schema_entry_makes_the_ledger_unreadable(
+    path: Path, clock: ControlledClock, statement: str
+) -> None:
+    with raw(path) as connection:
+        connection.executescript(statement)
+    with pytest.raises(UnreadableLedgerError, match="schema differs"):
+        open_ledger(path, clock)
+
+
+def test_a_missing_table_makes_the_ledger_unreadable(path: Path, clock: ControlledClock) -> None:
+    with raw(path) as connection:
+        connection.execute("DROP TABLE metadata")
+    with pytest.raises(UnreadableLedgerError, match="no such table"):
+        open_ledger(path, clock)
+
+
+def test_a_missing_first_entry_makes_the_ledger_unreadable(
+    path: Path, clock: ControlledClock
+) -> None:
+    with raw(path) as connection:
+        _change_protected(connection, "entries", "DELETE FROM entries")
+    with pytest.raises(UnreadableLedgerError, match="no create entry"):
+        open_ledger(path, clock)
+
+
+def test_months_without_an_entry_make_the_ledger_unreadable(
+    path: Path, clock: ControlledClock
+) -> None:
+    with raw(path) as connection:
+        # Off is SQLite's default, so another program could leave this behind.
+        connection.execute("PRAGMA foreign_keys = OFF")
+        connection.execute("INSERT INTO entry_months VALUES (4, '2026-12', 1)")
+    with pytest.raises(UnreadableLedgerError, match="missing entry"):
+        open_ledger(path, clock)
+
+
+@pytest.mark.parametrize("content", [b"", b"not a database, but longer than a header"])
+def test_a_file_that_is_not_a_database_is_unreadable(
+    tmp_path: Path, clock: ControlledClock, content: bytes
+) -> None:
+    path = tmp_path / "other.db"
+    path.write_bytes(content)
+    with pytest.raises(UnreadableLedgerError):
+        open_ledger(path, clock)
+    assert path.read_bytes() == content
+
+
+def test_a_damaged_database_is_unreadable(path: Path, clock: ControlledClock) -> None:
+    content = path.read_bytes()
+    path.write_bytes(content[:100] + b"\xff" * (len(content) - 100))
+    with pytest.raises(UnreadableLedgerError):
+        open_ledger(path, clock)
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_every_connection_uses_the_rollback_journal_and_full_sync(
+    path: Path, clock: ControlledClock, read_only: bool
+) -> None:
+    with open_ledger(path, clock, read_only=read_only) as ledger:
+        settings = [
+            ledger._connection.execute(f"PRAGMA {name}").fetchone()[0]
+            for name in ("journal_mode", "synchronous", "foreign_keys")
+        ]
+    assert settings == ["delete", 2, 1]
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_a_ledger_switched_to_wal_is_unreadable_and_gets_no_new_files(
+    path: Path, clock: ControlledClock, read_only: bool
+) -> None:
+    with raw(path) as connection:
+        connection.execute("PRAGMA journal_mode = WAL")
+    before = sorted(path.parent.iterdir())
+    with pytest.raises(UnreadableLedgerError, match="uses WAL"):
+        open_ledger(path, clock, read_only=read_only)
+    assert sorted(path.parent.iterdir()) == before
+
+
+def test_a_read_only_ledger_reads_but_writes_nothing_and_leaves_no_new_file(
+    path: Path, clock: ControlledClock
+) -> None:
+    before = path.read_bytes()
+    with open_ledger(path, clock, read_only=True) as ledger:
+        assert len(ledger.entries()) == 3
+        with pytest.raises(LedgerWriteError, match="readonly"), ledger.write() as writer:
+            writer.stop("not allowed")
+        assert list(path.parent.iterdir()) == [path]
+    assert list(path.parent.iterdir()) == [path]
+    assert path.read_bytes() == before
+
+
+def test_a_read_only_ledger_can_be_read_while_another_connection_is_writing(
+    path: Path, clock: ControlledClock
+) -> None:
+    with open_ledger(path, clock) as writing, writing.write() as writer:
+        writer.stop("not committed yet")
+        with open_ledger(path, clock, read_only=True) as reading:
+            assert len(reading.entries()) == 3
+
+
+def _fail_to_write(path: str, now: str) -> None:
+    clock = ControlledClock(now)
+    with open_ledger(Path(path), clock, busy_seconds=0.05) as ledger:
+        with pytest.raises(LedgerBusyError), ledger.write() as writer:
+            writer.stop("two writers at once")
+
+
+def test_opening_a_ledger_keeps_the_write_lock_this_process_holds(
+    path: Path, clock: ControlledClock
+) -> None:
+    """On Linux, closing any handle to a file drops all of the process's locks on it."""
+    with open_ledger(path, clock) as writing, writing.write() as writer:
+        writer.stop("not committed yet")
+        open_ledger(path, clock, read_only=True).close()
+        open_ledger(path, clock).close()
+        assert exit_code(start_worker(_fail_to_write, str(path), START)) == 0
+
+
+def test_a_busy_ledger_is_refused_after_a_bounded_wait(path: Path, clock: ControlledClock) -> None:
+    with raw(path) as other, open_ledger(path, clock, busy_seconds=0.05) as ledger:
+        other.execute("BEGIN IMMEDIATE")
+        with pytest.raises(LedgerBusyError), ledger.write():
+            pytest.fail("the block started, and read the clock, without the write lock")
+        other.execute("COMMIT")
+        assert len(ledger.entries()) == 3
+
+
+def test_a_ledger_locked_by_a_commit_is_busy_and_not_unreadable(
+    path: Path, clock: ControlledClock
+) -> None:
+    with raw(path) as other:
+        other.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(LedgerBusyError):
+            open_ledger(path, clock, busy_seconds=0.05)
+
+
+def _crash_during_a_write(path: str, now: str) -> None:
+    with (
+        open_ledger(Path(path), ControlledClock(now)) as ledger,
+        ledger.write() as writer,
+    ):
+        # A cache this small makes SQLite write unfinished changes into the ledger itself.
+        ledger._connection.execute("PRAGMA cache_size = 1")
+        for _ in range(100):
+            writer.stop("x" * 1000)
+        os._exit(CRASH)
+
+
+def test_an_interrupted_write_is_unreadable_until_a_writer_rolls_it_back(
+    path: Path, clock: ControlledClock
+) -> None:
+    before = path.read_bytes()
+    assert exit_code(start_worker(_crash_during_a_write, str(path), START)) == CRASH
+    journal = path.with_name("main.db-journal")
+    assert journal.exists()
+    assert path.read_bytes() != before
+    with pytest.raises(UnreadableLedgerError, match="any command that writes rolls it back"):
+        open_ledger(path, clock, read_only=True)
+    assert journal.exists()
+
+    with open_ledger(path, clock) as ledger:
+        assert len(ledger.entries()) == 3
+    assert not journal.exists()
+    with open_ledger(path, clock, read_only=True) as ledger:
+        assert len(ledger.entries()) == 3
