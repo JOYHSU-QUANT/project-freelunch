@@ -1,11 +1,31 @@
-"""The exclusion patterns in pyproject.toml skip only the lines they are meant for."""
+"""The coverage settings exclude only the lines they are meant for and measure child processes."""
 
+import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import coverage
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
+
+WORKER_MODULE = """\
+def only_in_the_worker() -> None:
+    total = 1
+    total += 1
+    assert total == 2
+"""
+
+WORKER_TEST = """\
+from freelunch.sample import only_in_the_worker
+from tests.worker import exit_code, start_worker
+
+
+def test_worker() -> None:
+    assert exit_code(start_worker(only_in_the_worker)) == 0
+"""
 
 SOURCE = """\
 from typing import TYPE_CHECKING, overload
@@ -49,6 +69,33 @@ x=1
 def m() -> None:
     typingXassert_never(1)
 """
+
+
+def test_code_run_only_in_a_spawned_worker_is_covered(tmp_path: Path) -> None:
+    # A separate project with the real settings, conftest, and worker entry point, so the
+    # result does not depend on whether this run itself measures coverage.
+    package, tests = tmp_path / "src" / "freelunch", tmp_path / "tests"
+    package.mkdir(parents=True)
+    tests.mkdir()
+    shutil.copy(ROOT / "pyproject.toml", tmp_path)
+    for name in ("__init__.py", "conftest.py", "worker.py"):
+        shutil.copy(ROOT / "tests" / name, tests)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "sample.py").write_text(WORKER_MODULE, encoding="utf-8")
+    (tests / "test_sample.py").write_text(WORKER_TEST, encoding="utf-8")
+
+    # This run's own coverage and pytest variables would point the inner run back at it.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("COV", "PYTEST"))}
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "--cov", "--cov-fail-under=100"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    # Only the worker calls the sample function, so without its data coverage is below 100%.
+    assert run.returncode == 0, run.stdout + run.stderr
 
 
 def _excluded(tmp_path: Path) -> set[int]:

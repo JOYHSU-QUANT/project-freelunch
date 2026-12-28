@@ -4,11 +4,14 @@ import os
 import socket
 import threading
 from collections.abc import Callable
+from multiprocessing.synchronize import Event
 from pathlib import Path
+from socket import getaddrinfo
 
 import pytest
 
 from tests.conftest import NetworkBlockedError, pin_coverage_file, remove_unwritten_reports
+from tests.worker import CONTEXT, exit_code, start_worker
 
 # 192.0.2.1 is reserved for documentation (RFC 5737), so it is never a real server.
 UNROUTABLE = "192.0.2.1"
@@ -104,6 +107,52 @@ def test_guard_covers_fixtures_wider_than_one_test(
     lookup_error_in_module_fixture: type[BaseException] | None,
 ) -> None:
     assert lookup_error_in_module_fixture is NetworkBlockedError
+
+
+def _look_up_with_a_function_imported_at_the_top() -> None:
+    with pytest.raises(NetworkBlockedError):
+        getaddrinfo("example.com", 443)
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        test_connection_to_a_remote_address_is_blocked,
+        test_connect_ex_to_a_remote_address_is_blocked,
+        test_udp_send_to_a_remote_address_is_blocked,
+        _look_up_with_a_function_imported_at_the_top,
+    ],
+)
+def test_a_spawned_worker_cannot_reach_a_remote_host(check: Callable[[], None]) -> None:
+    # Unless the guard blocks it, the check raises in the child and the worker exits with 1.
+    assert exit_code(start_worker(check)) == 0
+
+
+def _fail() -> None:
+    raise AssertionError("expected: the worker must report this failure")
+
+
+def test_a_failure_in_a_spawned_worker_is_reported() -> None:
+    assert exit_code(start_worker(_fail)) == 1
+
+
+def _set(event: Event) -> None:
+    event.set()
+
+
+def test_a_spawned_worker_can_open_an_event_the_test_did_not_keep() -> None:
+    assert exit_code(start_worker(_set, CONTEXT.Event())) == 0
+
+
+def _hang() -> None:
+    threading.Event().wait(60)
+
+
+def test_a_spawned_worker_that_does_not_end_is_killed() -> None:
+    process = start_worker(_hang)
+    with pytest.raises(TimeoutError):
+        exit_code(process, timeout=0.1)
+    assert process.exitcode is not None
 
 
 def test_each_test_runs_in_its_own_directory(tmp_path: Path) -> None:

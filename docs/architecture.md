@@ -65,7 +65,7 @@ A PR that changes any of these needs the project owner's decision before it is m
 | Schedule | The run schedule, wherever it lives |
 | Checks | Any file that configures or runs a check, including those below |
 | Check folders | `.github/`, `.githooks/`, `tools/` |
-| Check files | `pyproject.toml`, `uv.lock`, `tests/test_commit_gates.py`, `tests/test_guards.py`, `tests/test_check_coverage.py`, `tests/test_coverage_config.py`, `tests/test_skips.py`, `tests/test_pinning.py`, `tests/test_imports.py`, `tests/test_freshness.py`, every `conftest.py`, and separate ruff, mypy, or pytest configuration |
+| Check files | `pyproject.toml`, `uv.lock`, `tests/test_commit_gates.py`, `tests/test_guards.py`, `tests/test_check_coverage.py`, `tests/test_coverage_config.py`, `tests/test_skips.py`, `tests/test_pinning.py`, `tests/test_imports.py`, `tests/test_freshness.py`, `tests/worker.py`, every `conftest.py`, and separate ruff, mypy, or pytest configuration |
 | Git and secret scan | `.gitattributes`, `.gitignore`, `.gitleaks.toml`, `.gitleaksignore` |
 | Workflow | Any file that sets workflow rules, including all of `.claude/`, `CLAUDE.md`, and `docs/development-workflow.md` |
 | Rules | `docs/experiment-rules.md`, `docs/architecture.md`, `docs/ledger.md`, and `docs/testing.md` |

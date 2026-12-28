@@ -47,7 +47,8 @@ def _guard_lookup(real: Any) -> Any:
     return guarded
 
 
-def _install_network_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+def install_network_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Block every host except loopback. `tests/worker.py` also calls it in each child."""
     real_connect = socket.socket.connect
     real_connect_ex = socket.socket.connect_ex
     real_sendto = socket.socket.sendto
@@ -108,7 +109,7 @@ def pytest_configure(config: pytest.Config) -> None:
         bool(getattr(config.option, "cov_source", None)) and not config.option.no_cov,
     )
     # Installed here, not in a fixture, so collection and fixtures of every scope are guarded.
-    _install_network_guard(_session_patch)
+    install_network_guard(_session_patch)
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
