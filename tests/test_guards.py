@@ -11,7 +11,7 @@ from socket import getaddrinfo
 import pytest
 
 from tests.conftest import NetworkBlockedError, pin_coverage_file, remove_unwritten_reports
-from tests.worker import CONTEXT, exit_code, start_worker
+from tests.worker import CONTEXT, exit_code, fail_for_unchecked_workers, start_worker
 
 # 192.0.2.1 is reserved for documentation (RFC 5737), so it is never a real server.
 UNROUTABLE = "192.0.2.1"
@@ -152,6 +152,13 @@ def test_a_spawned_worker_that_does_not_end_is_killed() -> None:
     process = start_worker(_hang)
     with pytest.raises(TimeoutError):
         exit_code(process, timeout=0.1)
+    assert process.exitcode is not None
+
+
+def test_a_worker_whose_exit_code_is_never_read_is_killed_and_fails_the_test() -> None:
+    process = start_worker(_hang)
+    with pytest.raises(pytest.fail.Exception, match=process.name):
+        fail_for_unchecked_workers()
     assert process.exitcode is not None
 
 

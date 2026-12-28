@@ -154,10 +154,10 @@ def test_src_follows_the_module_table() -> None:
     assert violations(PACKAGE, allowed_imports(ARCHITECTURE)) == []
 
 
-def test_every_module_in_the_live_table_may_import_the_clock() -> None:
+def test_the_clock_exists_and_is_in_the_live_table() -> None:
+    # Every module may import it: see test_the_table_rules_are_read_as_written.
     assert CLOCK in modules(PACKAGE)
-    allowed = allowed_imports(ARCHITECTURE)
-    assert all(CLOCK in targets for name, targets in allowed.items() if name != CLOCK)
+    assert CLOCK in allowed_imports(ARCHITECTURE)
 
 
 def _table(*rows: str) -> str:
