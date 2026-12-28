@@ -64,13 +64,11 @@ def exit_code(process: SpawnProcess, timeout: float = 30) -> int:
     An error in a thread the target started does not change the code.
     """
     process.join(timeout)
-    code = process.exitcode
-    if code is None:
-        _kill(process)
     _UNCHECKED.pop(process, None)
-    if code is None:
+    if process.exitcode is None:
+        _kill(process)
         raise TimeoutError(f"the worker was still running after {timeout} seconds")
-    return code
+    return process.exitcode
 
 
 def fail_for_unchecked_workers() -> None:
