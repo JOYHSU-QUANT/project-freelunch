@@ -61,6 +61,15 @@ def test_the_request_holds_exactly_what_was_reserved_and_a_timeout(
     assert model.requests == [ModelRequest(("fake/small", "fake/large"), "hi", 7, 120)]
 
 
+@pytest.mark.parametrize("models", [("fake/small", "fake/large"), ("fake/large", "fake/small")])
+def test_a_call_reserves_the_price_of_the_most_expensive_model(
+    path: Path, clock: ControlledClock, gateway: Gateway, models: tuple[str, ...]
+) -> None:
+    gateway.call(CallRequest(models, "", 1))
+    assert entries(path, clock)[-2].amount_micro_usd == 1050
+    assert_rejected(gateway, Reason.CALL_LIMIT, CallRequest(models, "", 19_980))
+
+
 def test_the_ordinary_fake_reply_never_costs_more_than_its_reservation(
     path: Path, clock: ControlledClock, gateway: Gateway
 ) -> None:
@@ -116,6 +125,20 @@ def test_an_unusable_cost_settles_at_the_reservation_and_keeps_the_answer(
 class Unshowable:
     def __repr__(self) -> str:
         raise RuntimeError("no text")
+
+
+def test_an_error_whose_cost_cannot_be_read_still_settles(
+    path: Path, clock: ControlledClock
+) -> None:
+    class UnreadableCostError(Exception):
+        @property
+        def cost_usd(self) -> Decimal:
+            raise RuntimeError("no cost")
+
+    outcome = Gateway(path, clock, FakeModel([UnreadableCostError()])).call(REQUEST)
+    assert isinstance(outcome, Failed)
+    assert outcome.note == "no usable cost after UnreadableCostError: a value that cannot be shown"
+    assert entries(path, clock)[-1].amount_micro_usd == RESERVED
 
 
 @pytest.mark.parametrize("cost", [-(10**5000), Unshowable()], ids=["long-number", "broken-value"])
@@ -184,15 +207,14 @@ def test_an_error_that_cannot_be_shown_still_settles_and_blocks(
     assert_rejected(gateway, Reason.BLOCKED)
 
 
-def test_a_reply_of_the_wrong_type_is_settled_before_the_error(
-    path: Path, clock: ControlledClock
-) -> None:
+def test_a_reply_of_the_wrong_type_is_a_failed_call(path: Path, clock: ControlledClock) -> None:
     class BrokenModel(FakeModel):
         def send(self, request: ModelRequest) -> Reply:
             return None  # type: ignore[return-value]
 
-    with pytest.raises(AttributeError):
-        Gateway(path, clock, BrokenModel()).call(REQUEST)
+    outcome = Gateway(path, clock, BrokenModel()).call(REQUEST)
+    assert isinstance(outcome, Failed)
+    assert outcome.detail == "TypeError: the client returned NoneType, not a reply"
     settlement = entries(path, clock)[-1]
     assert (settlement.kind, settlement.amount_micro_usd) == (Kind.SETTLEMENT, RESERVED)
 

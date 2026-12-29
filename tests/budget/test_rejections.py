@@ -239,6 +239,27 @@ def test_an_unreadable_ledger_rejects_the_call(
     assert len(model.requests) == 1
 
 
+def test_damage_after_opening_the_ledger_rejects_the_call(
+    path: Path, clock: ControlledClock, model: FakeModel
+) -> None:
+    class DamagingClock(ControlledClock):
+        """Damages the ledger when the transaction starts, once the opening checks have passed."""
+
+        def now(self) -> datetime:
+            with path.open("r+b") as file:
+                file.seek(100 * 4096)
+                file.write(bytes(300 * 4096))
+            return super().now()
+
+    # Larger than SQLite's cache, which would hide the damage.
+    with open_ledger(path, clock) as ledger, ledger.write() as writer:
+        for _ in range(4000):
+            writer.block("x" * 1000)
+        writer.lift("ready")
+    assert_rejected(Gateway(path, DamagingClock(), model), Reason.UNREADABLE_LEDGER)
+    assert model.requests == []
+
+
 def test_a_model_needs_a_ledger_with_its_mark(path: Path, clock: ControlledClock) -> None:
     live = ledger_path("live")
     create_ledger(live, clock, Mark.LIVE)

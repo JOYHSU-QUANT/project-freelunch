@@ -215,7 +215,10 @@ class Gateway:
 
     def _send(self, request: ModelRequest) -> Reply | Exception:
         try:
-            return self._model.send(request)
+            reply = self._model.send(request)
+            if not isinstance(reply, Reply):
+                raise TypeError(f"the client returned {type(reply).__name__}, not a reply")
+            return reply
         except Exception as error:  # noqa: BLE001 - whatever failed, the call may cost money
             return error
 
@@ -301,13 +304,13 @@ def _cost(result: Reply | Exception, reserved: int) -> tuple[int, str | None]:
     """What to settle a sent request at, and why if that is not the reported cost."""
     if isinstance(result, NotSentError):
         return 0, "the request was never sent"
-    reported = getattr(result, "cost_usd", None)  # Most errors have none.
-    cost = reported_cost(reported)
-    if cost is None:
-        failure = "" if isinstance(result, Reply) else f" after {type(result).__name__}"
-        try:
-            shown = f"{reported!r:.100}"
-        except Exception:  # noqa: BLE001 - e.g. an integer too long to write out
-            shown = "a value that cannot be shown"
-        return reserved, f"no usable cost{failure}: {shown}"
-    return cost, None
+    failure = "" if isinstance(result, Reply) else f" after {type(result).__name__}"
+    try:
+        reported = getattr(result, "cost_usd", None)  # Most errors have none.
+        cost = reported_cost(reported)
+        if cost is not None:
+            return cost, None
+        shown = f"{reported!r:.100}"
+    except Exception:  # noqa: BLE001 - e.g. an integer too long to write out
+        shown = "a value that cannot be shown"
+    return reserved, f"no usable cost{failure}: {shown}"
