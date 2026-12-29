@@ -1,0 +1,596 @@
+"""Creating, opening, reading, and appending to a ledger file."""
+
+import contextlib
+import dataclasses
+import functools
+import sqlite3
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import TracebackType
+from typing import Any, Concatenate, Literal, Self
+
+from freelunch.clock import UtcClock
+from freelunch.ledger.errors import (
+    ClockBehindError,
+    LedgerBusyError,
+    LedgerError,
+    LedgerExistsError,
+    LedgerWriteError,
+    MarkMismatchError,
+    MissingLedgerError,
+    RejectedEntryError,
+    UnreadableLedgerError,
+)
+from freelunch.ledger.money import check_micro_usd, split
+from freelunch.ledger.paths import check_file_name
+from freelunch.ledger.schema import (
+    COUNTED_KINDS,
+    CURRENT_VERSION,
+    TABLES,
+    TRIGGERS,
+    Kind,
+    Mark,
+    expected_schema,
+    schema_entries,
+)
+
+BUSY_SECONDS = 5.0
+NEW_LEDGER = "new ledger"  # The reason of the stop and block every ledger starts with.
+OVERRUN = "the call cost more than its reservation"  # The reason of an automatic block.
+_DAMAGE_CHECKS = (  # Queries that return a row only for a damaged ledger.
+    ("PRAGMA foreign_key_check", "it has rows that refer to a missing entry"),
+    ("SELECT 1 WHERE (SELECT count(*) <> max(id) FROM entries)", "it has missing entries"),
+    (
+        "SELECT 1 FROM entries LEFT JOIN"
+        " (SELECT entry_id, sum(amount_micro_usd) AS total FROM entry_months GROUP BY entry_id)"
+        " ON entry_id = id WHERE total IS NOT"
+        f" CASE WHEN kind IN ({COUNTED_KINDS}) THEN amount_micro_usd END",
+        "it has an entry whose months do not add up to its amount",
+    ),
+)
+_COMPANIONS = ("-journal", "-wal", "-shm")  # What SQLite may leave beside a ledger.
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One row of the entries table. The field order is the column order."""
+
+    id: int
+    kind: Kind
+    written_at: str
+    call_id: str | None = None
+    amount_micro_usd: int | None = None
+    daily_micro_usd: int | None = None
+    reserved_micro_usd: int | None = None
+    original_id: int | None = None
+    reason: str | None = None
+    conversion: str | None = None
+    line_file: str | None = None
+    line_number: int | None = None
+    line_sha256: str | None = None
+
+
+_COLUMNS = [field.name for field in dataclasses.fields(Entry)]
+_INSERT = f"INSERT INTO entries ({', '.join(_COLUMNS)}) VALUES (:{', :'.join(_COLUMNS)})"
+_SELECT = f"SELECT {', '.join(_COLUMNS)} FROM entries ORDER BY id"
+
+
+@dataclass(frozen=True)
+class UnrecordedLine:
+    """The line of an unrecorded-cost file that a settlement or correction handles."""
+
+    file: str
+    number: int
+    sha256: str
+
+
+def utc_text(now: datetime) -> str:
+    """The one text format for times, which sorts in time order."""
+    if now.utcoffset() != timedelta(0):
+        raise ValueError("the clock must give timezone-aware UTC times")
+    return now.replace(tzinfo=None).isoformat(timespec="microseconds") + "Z"
+
+
+@contextmanager
+def _errors_as(otherwise: type[LedgerError]) -> Iterator[None]:
+    """Turn SQLite errors into ledger errors: a busy file, a broken rule, or `otherwise`."""
+    try:
+        yield
+    except sqlite3.Error as error:
+        code = getattr(error, "sqlite_errorcode", 0)
+        # Extended codes keep the primary code in the low byte.
+        if code & 0xFF == sqlite3.SQLITE_BUSY:
+            raise LedgerBusyError("another connection is using the ledger") from error
+        if isinstance(error, sqlite3.IntegrityError):
+            raise RejectedEntryError(str(error)) from error
+        if code == sqlite3.SQLITE_READONLY_ROLLBACK:
+            raise otherwise(
+                "a write was interrupted; any command that writes rolls it back"
+            ) from error
+        raise otherwise(str(error)) from error
+    except UnicodeDecodeError as error:
+        # What sqlite3 raises when an error message quotes damaged text from the file.
+        raise otherwise(f"it is damaged: {error}") from error
+
+
+class Ledger:
+    """An open ledger. Only `open_ledger` makes one. Close it or use it in a `with`."""
+
+    def __init__(self, connection: sqlite3.Connection, clock: UtcClock, mark: Mark) -> None:
+        self._connection = connection
+        self._clock = clock
+        self._mark = mark
+
+    @property
+    def mark(self) -> Mark:
+        return self._mark
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self._connection.close()
+
+    def entries(self) -> list[Entry]:
+        """Every entry, oldest first."""
+        with _errors_as(UnreadableLedgerError):
+            rows = self._connection.execute(_SELECT).fetchall()
+        return [Entry(id, Kind(kind), *rest) for id, kind, *rest in rows]
+
+    def months(self, entry_id: int) -> dict[str, int]:
+        """The micro-USD an entry stores for each month, earliest first."""
+        with _errors_as(UnreadableLedgerError):
+            return dict(
+                self._connection.execute(
+                    "SELECT month, amount_micro_usd FROM entry_months"
+                    " WHERE entry_id = ? ORDER BY month",
+                    (entry_id,),
+                )
+            )
+
+    @contextmanager
+    def write(self) -> Iterator["Writer"]:
+        """One transaction: every entry appended in the `with` block is kept, or none is."""
+        with _errors_as(LedgerWriteError):
+            self._connection.execute("BEGIN IMMEDIATE")
+        try:
+            # Read after the lock, so a writer that waited cannot use an outdated time.
+            writer = Writer(self._connection, utc_text(self._clock.now()))
+            try:
+                yield writer
+            finally:
+                writer._ended = True
+            if writer._failure is not None:  # The caller caught it.
+                raise writer._failure
+            with _errors_as(LedgerWriteError):
+                self._connection.execute("COMMIT")
+        except BaseException:
+            with _errors_as(LedgerWriteError):
+                self._connection.rollback()
+            raise
+
+
+def _whole_entry[**P](
+    method: Callable[Concatenate["Writer", P], int],
+) -> Callable[Concatenate["Writer", P], int]:
+    """Remember a failure in any part of adding an entry, so the transaction cannot commit."""
+
+    @functools.wraps(method)
+    def add(self: "Writer", /, *args: P.args, **kwargs: P.kwargs) -> int:
+        if self._ended or self._failure is not None:
+            raise LedgerWriteError(
+                "this transaction has ended or had an entry rejected"
+            ) from self._failure
+        try:
+            with _errors_as(LedgerWriteError):
+                return method(self, *args, **kwargs)
+        except BaseException as error:
+            self._failure = error
+            raise
+
+    return add
+
+
+class Writer:
+    """Appends entries within one transaction. Every method returns the new entry's ID.
+
+    Only `Ledger.write` makes one. The database rejects an entry that breaks a rule. That undoes
+    the whole transaction, and `write` raises the error again if the caller caught it.
+    """
+
+    def __init__(self, connection: sqlite3.Connection, now: str) -> None:
+        self._connection = connection
+        self._now = now
+        self._ended = False
+        self._failure: BaseException | None = None
+
+    @_whole_entry
+    def opening_spend(self, month_micro_usd: int, day_micro_usd: int) -> int:
+        """Spending outside this ledger, in the current UTC month and the part of it today."""
+        return self._append(
+            Kind.OPENING_SPEND, amount_micro_usd=month_micro_usd, daily_micro_usd=day_micro_usd
+        )
+
+    @_whole_entry
+    def reserve(self, call_id: str, micro_usd: int) -> int:
+        return self._append(Kind.RESERVATION, call_id=call_id, amount_micro_usd=micro_usd)
+
+    @_whole_entry
+    def settle(
+        self,
+        call_id: str,
+        micro_usd: int,
+        *,
+        line: UnrecordedLine | None = None,
+        reason: str | None = None,
+    ) -> int:
+        """What a call cost, in the UTC month of its reservation.
+
+        A cost above the reservation also appends a block.
+        """
+        reservation = self._reservation(call_id)
+        entry_id = self._append(
+            Kind.SETTLEMENT,
+            {reservation[0]: micro_usd} if reservation else {},
+            line=line,
+            call_id=call_id,
+            amount_micro_usd=micro_usd,
+            reason=reason,
+        )
+        self._block_overrun(call_id, micro_usd)
+        return entry_id
+
+    @_whole_entry
+    def other_cost(
+        self,
+        micro_usd: int,
+        months: Iterable[str],
+        *,
+        reason: str | None = None,
+        conversion: str | None = None,
+    ) -> int:
+        """A cost spread evenly over the months (`YYYY-MM`) it covers."""
+        return self._append(
+            Kind.OTHER_COST,
+            split(micro_usd, dict.fromkeys(months, 1)),
+            amount_micro_usd=micro_usd,
+            reason=reason,
+            conversion=conversion,
+        )
+
+    @_whole_entry
+    def income(
+        self,
+        micro_usd: int,
+        months: Iterable[str],
+        *,
+        reason: str | None = None,
+        conversion: str | None = None,
+    ) -> int:
+        """Money received, before fees, spread evenly over the months (`YYYY-MM`) it covers."""
+        return self._append(
+            Kind.INCOME,
+            split(micro_usd, dict.fromkeys(months, 1)),
+            amount_micro_usd=micro_usd,
+            reason=reason,
+            conversion=conversion,
+        )
+
+    @_whole_entry
+    def refund(
+        self,
+        original_id: int,
+        micro_usd: int,
+        *,
+        months: Iterable[str] | None = None,
+        reason: str | None = None,
+        conversion: str | None = None,
+    ) -> int:
+        """Money returned for an entry, split over its months in their current proportions.
+
+        `months` limits it to the affected months when it is for part of the period.
+        """
+        return self._append(
+            Kind.REFUND,
+            split(micro_usd, self._refund_weights(original_id, months)),
+            original_id=original_id,
+            amount_micro_usd=micro_usd,
+            reason=reason,
+            conversion=conversion,
+        )
+
+    @_whole_entry
+    def credit_purchase(
+        self, micro_usd: int, *, reason: str | None = None, conversion: str | None = None
+    ) -> int:
+        """Buying provider credit, which is not a cost. Record its fee with `other_cost`."""
+        return self._append(
+            Kind.CREDIT_PURCHASE, amount_micro_usd=micro_usd, reason=reason, conversion=conversion
+        )
+
+    @_whole_entry
+    def correct(
+        self,
+        original_id: int,
+        correct_micro_usd: int,
+        *,
+        line: UnrecordedLine | None = None,
+        reason: str | None = None,
+        conversion: str | None = None,
+    ) -> int:
+        """Append the difference that makes an entry count as `correct_micro_usd`.
+
+        Each month ends with what it would hold had the correct amount been entered first. A
+        corrected settlement above its reservation also appends a block.
+        """
+        check_micro_usd(correct_micro_usd)
+        counted = self._counted_months(original_id)
+        original: tuple[Any, ...] = self._connection.execute(
+            "SELECT kind, call_id, original_id FROM entries WHERE id = ?", (original_id,)
+        ).fetchone() or (None, None, None)
+        [kind, call_id, refunded_id] = original
+        weights = (
+            self._refund_weights(refunded_id, counted)
+            if kind == Kind.REFUND
+            else dict.fromkeys(counted, 1)
+        )
+        target = split(correct_micro_usd, weights)
+        entry_id = self._append(
+            Kind.CORRECTION,
+            {month: target[month] - counted[month] for month in counted},
+            line=line,
+            original_id=original_id,
+            amount_micro_usd=correct_micro_usd - sum(counted.values()),
+            reason=reason,
+            conversion=conversion,
+        )
+        self._block_overrun(call_id, correct_micro_usd)
+        return entry_id
+
+    @_whole_entry
+    def stop(self, reason: str) -> int:
+        return self._append(Kind.STOP, reason=reason)
+
+    @_whole_entry
+    def resume(self, reason: str) -> int:
+        return self._append(Kind.RESUME, reason=reason)
+
+    @_whole_entry
+    def block(self, reason: str) -> int:
+        return self._append(Kind.BLOCK, reason=reason)
+
+    @_whole_entry
+    def lift(self, reason: str) -> int:
+        return self._append(Kind.LIFT, reason=reason)
+
+    def _append(
+        self,
+        kind: Kind,
+        months: dict[str, int] | None = None,
+        *,
+        line: UnrecordedLine | None = None,
+        **fields: Any,
+    ) -> int:
+        if line is not None:
+            fields |= {
+                "line_file": line.file,
+                "line_number": line.number,
+                "line_sha256": line.sha256,
+            }
+        for name, value in fields.items():
+            if name.endswith("_micro_usd"):
+                check_micro_usd(value)
+        [latest_id, latest_time] = self._connection.execute(
+            "SELECT id, written_at FROM entries ORDER BY id DESC LIMIT 1"
+        ).fetchone() or (0, "")
+        if self._now < latest_time:
+            raise ClockBehindError(
+                f"the time {self._now} is earlier than the latest entry's, {latest_time}"
+            )
+        entry_id = latest_id + 1
+        self._connection.executemany(
+            "INSERT INTO entry_months VALUES (?, ?, ?)",
+            [(entry_id, month, amount) for month, amount in (months or {}).items()],
+        )
+        entry = Entry(entry_id, kind, self._now, **fields)
+        self._connection.execute(_INSERT, dataclasses.asdict(entry))
+        return entry.id
+
+    def _reservation(self, call_id: str | None) -> tuple[str, int] | None:
+        """The UTC month and amount of a call's reservation."""
+        row: tuple[str, int] | None = self._connection.execute(
+            "SELECT substr(written_at, 1, 7), amount_micro_usd FROM entries"
+            " WHERE kind = 'reservation' AND call_id = ?",
+            (call_id,),
+        ).fetchone()
+        return row
+
+    def _block_overrun(self, call_id: str | None, cost_micro_usd: int) -> None:
+        reservation = self._reservation(call_id)
+        if reservation and cost_micro_usd > reservation[1]:
+            self._append(
+                Kind.BLOCK,
+                reason=OVERRUN,
+                call_id=call_id,
+                reserved_micro_usd=reservation[1],
+                amount_micro_usd=cost_micro_usd,
+            )
+
+    def _counted_months(self, entry_id: int) -> dict[str, int]:
+        """What an entry's stored months count for, with its corrections."""
+        return dict(
+            self._connection.execute(
+                "SELECT month, sum(entry_months.amount_micro_usd)"
+                " FROM entry_months JOIN entries ON entries.id = entry_id"
+                " WHERE entry_id = :id OR (kind = 'correction' AND original_id = :id)"
+                " GROUP BY month ORDER BY month",
+                {"id": entry_id},
+            )
+        )
+
+    def _refund_weights(self, original_id: int, months: Iterable[str] | None) -> dict[str, int]:
+        """What the refunded entry counts for in each month the refund covers."""
+        counted = self._counted_months(original_id)
+        # The database rejects a month the original does not cover, even with no weight here.
+        return {month: counted.get(month, 0) for month in (counted if months is None else months)}
+
+
+def _connect(
+    path: Path,
+    mode: Literal["ro", "rw"],
+    busy_seconds: float,
+    connection_type: type[sqlite3.Connection] = sqlite3.Connection,
+) -> sqlite3.Connection:
+    """Connect to an existing file. Neither mode creates one."""
+    connection = sqlite3.connect(
+        f"{path.absolute().as_uri()}?mode={mode}",
+        uri=True,
+        timeout=busy_seconds,
+        factory=connection_type,
+        isolation_level=None,  # `Ledger.write` controls the transactions.
+    )
+    try:
+        connection.execute("PRAGMA foreign_keys = ON")
+        # FULL could lose the latest commit if the power fails right after it.
+        connection.execute("PRAGMA synchronous = EXTRA")
+        connection.execute("PRAGMA journal_mode = DELETE").fetchone()
+    except BaseException:
+        connection.close()
+        raise
+    return connection
+
+
+def _uses_wal(path: Path) -> bool:
+    """Whether the file's header asks for WAL, read without creating a file or taking a lock.
+
+    SQLite must read it: on Linux and macOS, opening and closing the file ourselves would
+    release the locks that this process's other connections hold on it.
+    """
+    # A commit by another connection can make this unlocked read fail. The checks that follow
+    # do take a lock, so they decide whether the file is readable.
+    with contextlib.suppress(sqlite3.Error):
+        with contextlib.closing(
+            sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro&immutable=1", uri=True)
+        ) as connection:
+            return connection.serialize()[18:20] == b"\x02\x02"
+    return False
+
+
+def create_ledger(path: Path, clock: UtcClock, mark: Mark) -> None:
+    """Create a stopped and blocked ledger at a path that must not exist yet.
+
+    Only `admin` and tests call this. After a failure the file stays and is unreadable.
+    """
+    check_file_name(path)
+    for companion in [path.with_name(path.name + suffix) for suffix in _COMPANIONS]:
+        # SQLite would delete a journal it finds beside an empty file.
+        if companion.exists():
+            raise LedgerExistsError(f"{companion.resolve()} is left from another ledger")
+    try:
+        path.open("xb").close()
+    except FileExistsError:
+        raise LedgerExistsError(f"{path.resolve()} already exists") from None
+    except OSError as error:
+        raise LedgerWriteError(f"cannot create {path.resolve()}: {error.strerror}") from error
+    with _errors_as(LedgerWriteError):
+        connection = _connect(path, "rw", BUSY_SECONDS)
+        with Ledger(connection, clock, mark) as ledger, ledger.write() as writer:
+            for table in TABLES:
+                connection.execute(table)
+            connection.execute("INSERT INTO metadata VALUES (?, ?)", (mark, CURRENT_VERSION))
+            for trigger in TRIGGERS:
+                connection.execute(trigger)
+            writer._append(Kind.CREATE)
+            writer.stop(NEW_LEDGER)
+            writer.block(NEW_LEDGER)
+
+
+def _snapshot(connection: sqlite3.Connection) -> bytes:
+    """The whole file as of one moment, while other connections may be committing."""
+    connection.execute("BEGIN")
+    # Reading takes the lock that keeps commits out. An empty file must stop here, because
+    # `serialize` would write to it.
+    if not connection.execute("SELECT 1 FROM sqlite_schema").fetchone():
+        raise UnreadableLedgerError("it is empty")
+    content = connection.serialize()
+    connection.execute("COMMIT")
+    return content
+
+
+def _verified_mark(connection: sqlite3.Connection) -> Mark:
+    """The ledger's mark, once everything that makes a ledger unreadable is ruled out."""
+    rows = connection.execute("SELECT mark, schema_version FROM metadata").fetchall()
+    if len(rows) != 1:
+        raise UnreadableLedgerError(f"it has {len(rows)} metadata rows instead of 1")
+    [(mark, version)] = rows
+    if version != CURRENT_VERSION:
+        raise UnreadableLedgerError(f"its schema version is {version!r}, not {CURRENT_VERSION}")
+    if tuple(schema_entries(connection)) != expected_schema():
+        raise UnreadableLedgerError("its schema differs from the expected one")
+    if mark not in Mark:
+        raise UnreadableLedgerError(f"its mark is {mark!r}")
+    if connection.execute("SELECT kind FROM entries WHERE id = 1").fetchone() != (Kind.CREATE,):
+        raise UnreadableLedgerError("it has no create entry")
+    [damage] = connection.execute("PRAGMA integrity_check(1)").fetchone()
+    if damage != "ok":
+        raise UnreadableLedgerError(f"it is damaged: {damage!r}")
+    for query, problem in _DAMAGE_CHECKS:
+        if connection.execute(query).fetchone():
+            raise UnreadableLedgerError(problem)
+    return Mark(mark)
+
+
+def open_ledger(
+    path: Path,
+    clock: UtcClock,
+    *,
+    read_only: bool = False,
+    busy_seconds: float = BUSY_SECONDS,
+    connection_type: type[sqlite3.Connection] = sqlite3.Connection,
+) -> Ledger:
+    """Open an existing ledger of either mark. A run uses `open_ledger_for_model` instead."""
+    check_file_name(path)
+    if not path.is_file():
+        raise MissingLedgerError(f"there is no ledger at {path.resolve()}")
+    # Checked before the real connection, which could create files beside a WAL file.
+    if _uses_wal(path):
+        raise UnreadableLedgerError(f"{path.resolve()} uses WAL instead of a rollback journal")
+    with _errors_as(UnreadableLedgerError):
+        connection = _connect(path, "ro" if read_only else "rw", busy_seconds, connection_type)
+        try:
+            # On a read-only connection, SQLite's integrity check skips the CHECK constraints.
+            with contextlib.closing(sqlite3.connect(":memory:")) as copy:
+                copy.deserialize(_snapshot(connection))
+                mark = _verified_mark(copy)
+            return Ledger(connection, clock, mark)
+        except BaseException:
+            connection.close()
+            raise
+
+
+def open_ledger_for_model(
+    path: Path,
+    clock: UtcClock,
+    *,
+    real_provider: bool,
+    busy_seconds: float = BUSY_SECONDS,
+    connection_type: type[sqlite3.Connection] = sqlite3.Connection,
+) -> Ledger:
+    """Open the ledger for a run, which must have the mark its model needs."""
+    ledger = open_ledger(path, clock, busy_seconds=busy_seconds, connection_type=connection_type)
+    needed = Mark.LIVE if real_provider else Mark.TEST
+    if ledger.mark is not needed:
+        ledger.close()
+        raise MarkMismatchError(f"this model needs a {needed} ledger, not a {ledger.mark} one")
+    return ledger

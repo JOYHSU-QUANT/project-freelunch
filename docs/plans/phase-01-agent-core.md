@@ -132,7 +132,7 @@ flowchart LR
 | 3 | Install check | A companion file at a final name refuses a replace or restore before the move. |
 | 3 | Archive order | An interrupted or failed archive leaves no ledger at the final name. |
 | 3 | Archived journal | An archived ledger whose journal was archived beside it or separated from it is unreadable, needs a stated mark, and is refused as a restore source. |
-| 3 | Human entries | Other costs, income, refunds, credit purchases, and corrections are recorded in the right months. |
+| 3 | Human entries | Other costs, income, refunds, credit purchases, and corrections are recorded in the right months. A refund that takes the total refunded above its original shows a warning before `yes`. |
 | 3 | Test/live mark | Replacing or restoring cannot change it. |
 | 3 | Replacement | An existing unrecorded-cost file is archived with the old ledger. |
 | 3 | Repeated replacement | Each replacement succeeds without overwriting earlier archives. |

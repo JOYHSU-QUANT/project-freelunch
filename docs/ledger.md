@@ -14,7 +14,7 @@ for modules, model calls, and errors.
 | Precision | Calculate the whole amount, then round once, because token prices can be below one micro-USD. |
 | Round up | Costs, reservations, and refunds of income |
 | Round down | Income and refunds of costs |
-| Monthly splits | Preserve the total and allocate leftover micro-USD to the earliest months. |
+| Monthly splits | Preserve the total and allocate leftover micro-USD to the earliest months. Never give a month without a share any leftover. |
 
 ## Entries
 
@@ -34,15 +34,19 @@ for modules, model calls, and errors.
 |---|---|
 | Open reservation | A reservation stays open until a settlement with the same call ID exists. |
 | Call period | Settlements and their corrections use the reservation's UTC day and month, whenever they are written. |
-| Other periods | Other entries store the months they cover. |
+| Stored months | A settlement stores its reservation's UTC month. Other costs and income store the months they cover. Opening spend stores none and counts in the UTC month it was written. |
 | Corrections | Append a signed difference that references the original entry and counts in the same months. A zero difference is valid only when it names an unrecorded-cost line. |
+| Corrected months | Split the correct total as if it had been entered first, then store each month's difference. Correcting 100 to 101 over three months turns 34/33/33 into 34/34/33, so the correction stores 0/1/0. |
 | Correctable entries | Only settlements, other costs, income, and refunds can be corrected. |
+| Refunds | Reference the settlement, other cost, or income they return, and count only in its months. Split them in the proportions it counts for with its corrections, or over only the affected months for part of a period. Split evenly if it counts for nothing there. |
+| Refund above its original | Accept it, because exchange rates move. `admin` shows the original's amount and earlier refunds, and warns before the human types `yes`. |
+| Months below zero | No month of an entry with its corrections may count below zero. |
 | Wrong correction | Append another correction to the original entry. |
 | Stop | The latest stop or resume controls the stop. |
 | Block | The latest block or lift controls the block. |
 | Independent controls | Stop and block never change each other or any total. |
 | Reasons | Stop, block, resume, and lift require a reason. |
-| Overrun block | Record the call ID, reservation, and actual cost with the reason. |
+| Overrun block | When a settlement or correction leaves a call's cost above its reservation, the `ledger` module, not a trigger, also appends a block in the same transaction. Record the call ID, reservation, and actual cost with the reason. |
 | Run lock | Resume and lift require it, but stop never does. |
 | Admin lock | Every `admin` write, stop included, takes `<name>.db.admin-lock` without waiting, so only one `admin` command writes at a time. A run never takes it, so stop works while the agent runs. |
 | When to lock | Create, replace, and restore hold it for the whole command. Stop takes it at once. Every other write takes the admin lock, then any run lock it needs, only after the human types `yes`, reads the state again, and releases both after the write, so a command waiting at its prompt never blocks stop. |
@@ -54,15 +58,19 @@ for modules, model calls, and errors.
 
 | Area | Rule |
 |---|---|
-| SQLite | Use `STRICT` tables and `synchronous=FULL`. |
+| SQLite | Use `STRICT` tables and `synchronous=EXTRA`, because with `FULL` a power failure on Linux can undo the latest commit. |
 | Append-only | Triggers reject updates, deletes, and replacement inserts, including `INSERT OR REPLACE`. |
+| Entry order | Number entries 1, 2, 3, and so on without gaps. |
+| Entry rules | Enforce them with constraints and triggers wherever SQLite can, so they hold for every writer. |
+| Rejected entry | It undoes its whole transaction, even if the caller catches the error. |
 | Settle once | Triggers reject a second settlement for a call. |
 | Proof | Test each prohibition. |
-| Creation | Only `admin` creates a ledger. `ledger` provides the creation function, and only `admin` and tests call it. |
+| Creation | Only `admin` creates a ledger. `ledger` provides the creation function, and only `admin` and tests call it. A failed creation leaves an unreadable file. It refuses if an SQLite companion file exists at the new name, because SQLite would delete it. |
 | Opening the file | Opening a ledger file never creates one. |
 | File name | Require a `.db` suffix, covered by git ignore and pre-commit. |
 | Location | Keep ledgers in `data/` under the working directory, so humans run `admin` from the repo root, where git ignores the folder. Only `admin` create makes the folder. |
 | Ledger names | 1 to 64 lowercase letters, digits, `_`, and `-`, starting with a letter or digit, and never a Windows device name: `con`, `prn`, `aux`, `nul`, `com0` to `com9`, or `lpt0` to `lpt9`. So one ledger's name never matches another's temporary or archive name. |
+| File handles | Read an open ledger only through SQLite. On Linux and macOS, closing any other handle to the file releases the locks that SQLite holds in the same process. |
 | Journal mode | Every connection uses SQLite's rollback journal (`journal_mode=DELETE`), never WAL, so a read-only open creates no file and the only companion file is `<name>.db-journal`, left only by an interrupted write. |
 | Final names | The ledger `<name>.db`, its SQLite companion files, its unrecorded-cost file `<name>.db.unrecorded`, its run lock `<name>.db.lock`, and its admin lock `<name>.db.admin-lock`. |
 | Name timestamps | `YYYYMMDDTHHMMSSffffffZ` in UTC from the injected clock, e.g. `20261224T031500123456Z`, because Windows forbids `:` in file names. One attempt uses one timestamp for every file it names. |
@@ -75,10 +83,10 @@ for modules, model calls, and errors.
 | Replace and restore names | They refuse if any name with the attempt's timestamp exists before the attempt creates it, list leftover temporary files of earlier attempts and continue, archive the ledger, its SQLite companion files, and its unrecorded-cost file but never a lock file, and read archived unrecorded-cost files for opening spend. |
 | Install check | Immediately before moving the prepared ledger to its final name, require that no SQLite companion file exists at a final name, and refuse the attempt otherwise. The run and admin locks keep every other writer out, so a companion file there can only come from an earlier crash. |
 | Clock in tests | A test that repeats an attempt advances the controlled clock, so each attempt gets new names. |
-| Unreadable | A missing file, table, trigger, first entry, test/live mark, or schema version makes the ledger unreadable and never means zero spending. |
+| Unreadable | A missing file, table, trigger, first entry, test/live mark, or schema version makes the ledger unreadable and never means zero spending. So does a failed SQLite integrity check, a gap in the entry numbers, or an entry whose months do not add up to its amount. Missing latest entries cannot be detected. |
 | Hot journal | A read-only open cannot roll back an interrupted write, so a show reports the ledger as unreadable after an interrupted write and points the human to a write command, which rolls it back. |
-| Time format | Use timezone-aware datetimes and one UTC ISO 8601 text format with microseconds. |
-| Write time | Read each entry's write time inside the transaction and reject a time earlier than the latest entry. |
+| Time format | Use timezone-aware datetimes and one UTC ISO 8601 text format with microseconds, e.g. `2026-12-24T03:15:00.123456Z`. |
+| Write time | Read each entry's write time inside the transaction and reject a time earlier than the latest entry, with an error of its own. |
 | Metadata row | Store the test/live mark and an integer schema version in one metadata row written at creation. |
 | Metadata protection | Triggers reject any insert, update, or delete of metadata after creation. |
 | Reading metadata | Any number of metadata rows other than one makes the ledger unreadable. |
