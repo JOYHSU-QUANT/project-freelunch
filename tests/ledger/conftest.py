@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from freelunch.ledger import Ledger, Mark, create_ledger, open_ledger
+from freelunch.ledger import Entry, Ledger, Mark, create_ledger, ledger_path, open_ledger
 from tests.conftest import ControlledClock
 from tests.worker import CRASH
 
@@ -33,6 +33,19 @@ def crash_during_a_write(path: str, now: str) -> None:
         for _ in range(100):
             writer.stop("x" * 1000)
         os._exit(CRASH)
+
+
+def entries(path: Path, clock: ControlledClock) -> list[Entry]:
+    with open_ledger(path, clock, read_only=True) as ledger:
+        return ledger.entries()
+
+
+def create_main(clock: ControlledClock) -> Path:
+    """The new test ledger `main` in the data folder, stopped and blocked."""
+    path = ledger_path("main")
+    path.parent.mkdir()
+    create_ledger(path, clock, Mark.TEST)
+    return path
 
 
 def insert_entry(connection: sqlite3.Connection, **fields: Any) -> int:

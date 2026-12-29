@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from freelunch.admin.commands import main
-from freelunch.ledger import Entry, Mark, create_ledger, ledger_path, open_ledger
 from tests.conftest import ControlledClock
+from tests.ledger.conftest import create_main
 
 
 class Human:
@@ -29,11 +29,6 @@ class Human:
         return main(arguments, self.clock, interactive=lambda: True, ask=self.ask, rename=rename)
 
 
-def entries(path: Path, clock: ControlledClock) -> list[Entry]:
-    with open_ledger(path, clock, read_only=True) as ledger:
-        return ledger.entries()
-
-
 @pytest.fixture
 def human(clock: ControlledClock) -> Human:
     return Human(clock)
@@ -42,7 +37,4 @@ def human(clock: ControlledClock) -> Human:
 @pytest.fixture
 def path(clock: ControlledClock) -> Path:
     """The new test ledger `main`, which is stopped and blocked since `START`."""
-    path = ledger_path("main")
-    path.parent.mkdir()
-    create_ledger(path, clock, Mark.TEST)
-    return path
+    return create_main(clock)

@@ -11,8 +11,9 @@ import pytest
 from freelunch.admin import commands
 from freelunch.ledger import Kind, Mark, MissingLedgerError, ledger_path, open_ledger
 from freelunch.state import LockHeldError, run_lock
-from tests.admin.conftest import Human, entries
+from tests.admin.conftest import Human
 from tests.conftest import START, ControlledClock
+from tests.ledger.conftest import entries
 from tests.worker import CRASH, exit_code, start_worker
 
 if sys.platform == "win32":

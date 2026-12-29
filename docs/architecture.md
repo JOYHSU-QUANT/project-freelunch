@@ -123,6 +123,7 @@ flowchart TD
 
 | Step | Rule |
 |---|---|
+| Open | Open and check the ledger again for every call, and keep it open until the settlement. |
 | Check and reserve | Use one `BEGIN IMMEDIATE` transaction so two callers cannot take the same remaining budget. |
 | Send | Send only after commit. |
 | Later stop | A stop after commit leaves that call in flight and prevents the next one. |
@@ -134,7 +135,8 @@ flowchart TD
 | Area | Rule |
 |---|---|
 | Caller choices | The caller chooses the model, any fallback models, and maximum output tokens. |
-| Input tokens | Use an upper bound that can never be below the true count. |
+| Input tokens | Use an upper bound that can never be below the true count: one token for each UTF-8 byte of the prompt, plus 100 for what the provider adds around it. |
+| New models | A PR that approves a model confirms its list price, that this bound holds for it, and that it charges for nothing but tokens, or adds what is missing. |
 | Request | Send exactly the models and maximum output tokens used for the reservation. |
 | Oversized reservation | Reject it without reducing the request. |
 | Timeout | Require one for every request. |
@@ -157,11 +159,37 @@ Refuse when money or permissions are uncertain.
 
 | Handling | Rule |
 |---|---|
-| Rejections | `budget` returns a typed reason for every rejection, including an unreadable ledger. |
+| Rejections | `budget` returns a typed [reason](#rejection-reasons) for every rejection, including an unreadable ledger. |
+| Cost in an error | An error response that reports a usable cost settles at that cost. |
+| Failed calls | `budget` returns the settled cost and the error, and the settlement stores why it does not use a reported cost. |
 | Settlement failure | `budget` returns the call ID and amount. |
+| Interrupted settlement | It saves the unrecorded cost first, then lets the interrupt end the process. |
+| Unsaved cost | `budget` raises a `SystemExit`, which nothing may catch, with the call ID, reservation time, and amount. |
 | Run log | `agent` writes every rejection and settlement failure to it. |
 | Exceptions | Catch them only to handle them or raise a more specific one. |
 | Hidden errors | Never turn an error into a default, empty, or zero value. |
+
+### Rejection reasons
+
+`budget` checks them in this order and returns the first that applies. Only `call_limit` lets the
+run continue, so whatever would also reject the cheapest possible call comes before it.
+
+| Reason | When |
+|---|---|
+| `step_limit`, `time_limit` | The run has reached its step or time limit, or the call's timeout does not fit. |
+| `invalid_request` | The request has no model, no valid text, or maximum output tokens that are not a whole number above zero. |
+| `unapproved_model` | A model that may answer is not in the approved list, which also holds every known price. |
+| `unreadable_ledger` | The ledger is missing, damaged, or cannot be read. |
+| `mark_mismatch` | A fake model has a live ledger, or a real provider has a test ledger. |
+| `ledger_busy` | Another connection kept the ledger locked for longer than the bounded wait. |
+| `clock_behind` | The clock is behind the ledger's latest entry. |
+| `ledger_write_failed` | The reservation could not be written for another reason. |
+| `unrecorded_cost` | An earlier settlement failed, or an unrecorded-cost file exists. |
+| `stopped` | A stop is active. |
+| `blocked` | A block is active. |
+| `call_limit` | The reservation is above the limit of one call. |
+| `month_limit` | The reservation does not fit in the month's remaining allowance, checked before `call_limit` for the cheapest possible call. |
+| `day_limit` | The reservation does not fit in the day's remaining allowance, checked before `call_limit` for the cheapest possible call. |
 
 ## Tests
 

@@ -51,16 +51,19 @@ _DAMAGE_CHECKS = (  # Queries that return a row only for a damaged ledger.
         "it has an entry whose months do not add up to its amount",
     ),
 )
-_SPENDING = """
+_CORRECTED = "settlement.amount_micro_usd + coalesce(corrected.difference, 0)"
+
+
+def _spending_query(settled_cost: str) -> str:
+    """Opening spend, open reservations, and `settled_cost` for each settled call."""
+    return f"""
 WITH costs (day, month_micro_usd, day_micro_usd) AS (
     SELECT substr(written_at, 1, 10), amount_micro_usd, daily_micro_usd
     FROM entries WHERE kind = 'opening_spend'
     UNION ALL
     SELECT day, cost, cost FROM (
-        SELECT substr(reservation.written_at, 1, 10) AS day, coalesce(
-            settlement.amount_micro_usd + coalesce(corrected.difference, 0),
-            reservation.amount_micro_usd
-        ) AS cost
+        SELECT substr(reservation.written_at, 1, 10) AS day,
+            coalesce({settled_cost}, reservation.amount_micro_usd) AS cost
         FROM entries AS reservation LEFT JOIN entries AS settlement
             ON settlement.kind = 'settlement' AND settlement.call_id = reservation.call_id
         LEFT JOIN (
@@ -68,12 +71,17 @@ WITH costs (day, month_micro_usd, day_micro_usd) AS (
             FROM entries WHERE kind = 'correction' GROUP BY original_id
         ) AS corrected ON corrected.original_id = settlement.id
         WHERE reservation.kind = 'reservation'
+            AND reservation.written_at >= substr(:today, 1, 7)  -- Skips the lookups for old calls.
     )
 )
 SELECT
     coalesce(sum(month_micro_usd) FILTER (WHERE substr(day, 1, 7) = substr(:today, 1, 7)), 0),
     coalesce(sum(day_micro_usd) FILTER (WHERE day = :today), 0)
 FROM costs"""
+
+
+_COUNTED_FOR_OPENING_SPEND = _spending_query(_CORRECTED)
+_COUNTED_FOR_LIMITS = _spending_query(f"max(settlement.amount_micro_usd, {_CORRECTED})")
 
 
 @dataclass(frozen=True)
@@ -221,10 +229,21 @@ class Ledger:
         """What new opening spend must leave out, for the UTC day `today` and its month.
 
         It holds earlier opening spend, open reservations, and what settled calls cost after
-        correction. Never check a limit with it, because a lowered cost restores no allowance.
+        correction. Check limits with `counted_for_limits`, where a lowered cost restores nothing.
         """
+        return self._spending(_COUNTED_FOR_OPENING_SPEND, today)
+
+    def counted_for_limits(self, today: str) -> Spending:
+        """What has used up the limits of the UTC day `today` and its month.
+
+        It holds opening spend, open reservations, and what settled calls cost after correction,
+        but never less than their settlements.
+        """
+        return self._spending(_COUNTED_FOR_LIMITS, today)
+
+    def _spending(self, query: str, today: str) -> Spending:
         with _errors_as(UnreadableLedgerError):
-            return Spending(*self._connection.execute(_SPENDING, {"today": today}).fetchone())
+            return Spending(*self._connection.execute(query, {"today": today}).fetchone())
 
     @contextmanager
     def write(self) -> Iterator["Writer"]:
@@ -290,6 +309,14 @@ class Writer:
     def now(self) -> str:
         """The time every entry of this transaction gets."""
         return self._now
+
+    def check_time(self) -> None:
+        """Refuse a clock behind the latest entry, before reading totals for its day and month.
+
+        Adding an entry checks this as well.
+        """
+        with _errors_as(LedgerWriteError):
+            self._latest_id()
 
     @_whole_entry
     def opening_spend(self, month_micro_usd: int, day_micro_usd: int) -> int:
@@ -467,14 +494,7 @@ class Writer:
         for name, value in fields.items():
             if name.endswith("_micro_usd"):
                 check_micro_usd(value)
-        [latest_id, latest_time] = self._connection.execute(
-            "SELECT id, written_at FROM entries ORDER BY id DESC LIMIT 1"
-        ).fetchone() or (0, "")
-        if self._now < latest_time:
-            raise ClockBehindError(
-                f"the time {self._now} is earlier than the latest entry's, {latest_time}"
-            )
-        entry_id = latest_id + 1
+        entry_id = self._latest_id() + 1
         self._connection.executemany(
             "INSERT INTO entry_months VALUES (?, ?, ?)",
             [(entry_id, month, amount) for month, amount in (months or {}).items()],
@@ -482,6 +502,18 @@ class Writer:
         entry = Entry(entry_id, kind, self._now, **fields)
         self._connection.execute(_INSERT, dataclasses.asdict(entry))
         return entry.id
+
+    def _latest_id(self) -> int:
+        """The latest entry's ID, once this transaction's time is known not to be earlier."""
+        latest: tuple[int, str] | None = self._connection.execute(
+            "SELECT id, written_at FROM entries ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        [latest_id, latest_time] = latest or (0, "")
+        if self._now < latest_time:
+            raise ClockBehindError(
+                f"the time {self._now} is earlier than the latest entry's, {latest_time}"
+            )
+        return latest_id
 
     def _reservation(self, call_id: str | None) -> tuple[str, int] | None:
         """The UTC month and amount of a call's reservation."""
