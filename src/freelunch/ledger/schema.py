@@ -1,7 +1,8 @@
 """The ledger's tables and the triggers that keep it append-only.
 
-The database enforces the entry rules itself, so they hold for every writer. Changing any
-statement here changes the schema, which needs a new `CURRENT_VERSION`.
+The database enforces the entry rules SQLite can express, so those hold for every writer. `store`
+splits amounts over months and adds overrun blocks. Changing any statement here changes the
+schema, which needs a new `CURRENT_VERSION`.
 """
 
 import functools

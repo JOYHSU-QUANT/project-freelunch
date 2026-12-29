@@ -1,6 +1,5 @@
 """Creating and opening a ledger, and everything that makes one unreadable."""
 
-import os
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
@@ -21,15 +20,17 @@ from freelunch.ledger import (
     MissingLedgerError,
     RejectedEntryError,
     UnreadableLedgerError,
+    archived_files,
     create_ledger,
     ledger_path,
     open_ledger,
     open_ledger_for_model,
+    temporary_files,
+    temporary_path,
 )
-from tests.ledger.conftest import START, ControlledClock, raw
-from tests.worker import exit_code, start_worker
-
-CRASH = 70
+from tests.conftest import START, ControlledClock
+from tests.ledger.conftest import crash_during_a_write, raw
+from tests.worker import CRASH, exit_code, start_worker
 
 
 @pytest.mark.parametrize("name", ["a", "0", "main-2_b", "a" * 64, "console", "com10"])
@@ -116,6 +117,48 @@ def test_creating_in_a_missing_folder_is_refused(tmp_path: Path, clock: Controll
     assert list(tmp_path.iterdir()) == []
 
 
+def test_a_ledger_can_be_prepared_under_its_temporary_name(
+    tmp_path: Path, clock: ControlledClock
+) -> None:
+    prepared = temporary_path(tmp_path / "main.db", clock.now())
+    assert prepared == tmp_path / "main.db.tmp-20261224T031500123456Z"
+    create_ledger(prepared, clock, Mark.TEST)
+    with pytest.raises(InvalidLedgerNameError):
+        open_ledger(prepared, clock)
+    prepared.rename(tmp_path / "main.db")
+    with open_ledger(tmp_path / "main.db", clock) as ledger:
+        assert len(ledger.entries()) == 3
+
+
+@pytest.mark.parametrize(
+    "name", ["main.db.tmp-", "main.db.tmp-1", "Main.db.tmp-20261224T031500123456Z"]
+)
+def test_an_invalid_temporary_name_is_refused(
+    tmp_path: Path, clock: ControlledClock, name: str
+) -> None:
+    with pytest.raises(InvalidLedgerNameError):
+        create_ledger(tmp_path / name, clock, Mark.TEST)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_only_files_of_the_same_ledger_are_listed(tmp_path: Path) -> None:
+    ledger = tmp_path / "main.db"
+    names = [
+        "main.db.archive-20261224T031500123456Z",
+        "main.db.archive-20261224T031500123456Z.unrecorded",
+        "main.db.tmp-20261224T031500123456Z",
+    ]
+    for name in [*names, "main.db", "main.db.lock", "main2.db.tmp-1", "a-main.db.archive-1"]:
+        (tmp_path / name).touch()
+    assert [file.name for file in archived_files(ledger)] == names[:2]
+    assert [file.name for file in temporary_files(ledger)] == names[2:]
+
+
+def test_a_folder_that_cannot_be_listed_is_not_reported_as_empty(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        archived_files(tmp_path / "missing" / "main.db")
+
+
 def test_creating_with_an_unknown_mark_is_rejected(tmp_path: Path, clock: ControlledClock) -> None:
     with pytest.raises(RejectedEntryError, match="CHECK"):
         create_ledger(tmp_path / "new.db", clock, "other")  # type: ignore[arg-type]
@@ -141,6 +184,27 @@ def test_a_missing_ledger_is_unreadable_and_not_created(
         open_ledger(path, clock)
     assert issubclass(MissingLedgerError, UnreadableLedgerError)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_ledger_that_cannot_be_looked_up_is_not_reported_as_missing(
+    path: Path, clock: ControlledClock
+) -> None:
+    class DeniedPath(type(path)):  # type: ignore[misc]
+        def is_file(self) -> bool:
+            raise PermissionError(13, "Permission denied")
+
+    with pytest.raises(UnreadableLedgerError, match="Permission denied") as error:
+        open_ledger(DeniedPath(path), clock)
+    assert not isinstance(error.value, MissingLedgerError)
+
+
+def test_using_a_closed_ledger_is_not_reported_as_damage(
+    path: Path, clock: ControlledClock
+) -> None:
+    ledger = open_ledger(path, clock)
+    ledger.close()
+    with pytest.raises(sqlite3.ProgrammingError):
+        ledger.entries()
 
 
 @dataclass(frozen=True)
@@ -517,23 +581,11 @@ def test_a_model_waits_only_as_long_as_it_is_told(path: Path, clock: ControlledC
         assert ledger._connection.execute("PRAGMA busy_timeout").fetchone() == (50,)
 
 
-def _crash_during_a_write(path: str, now: str) -> None:
-    with (
-        open_ledger(Path(path), ControlledClock(now)) as ledger,
-        ledger.write() as writer,
-    ):
-        # A cache this small makes SQLite write unfinished changes into the ledger itself.
-        ledger._connection.execute("PRAGMA cache_size = 1")
-        for _ in range(100):
-            writer.stop("x" * 1000)
-        os._exit(CRASH)
-
-
 def test_an_interrupted_write_is_unreadable_until_a_writer_rolls_it_back(
     path: Path, clock: ControlledClock
 ) -> None:
     before = path.read_bytes()
-    assert exit_code(start_worker(_crash_during_a_write, str(path), START)) == CRASH
+    assert exit_code(start_worker(crash_during_a_write, str(path), START)) == CRASH
     journal = path.with_name("main.db-journal")
     assert journal.exists()
     assert path.read_bytes() != before

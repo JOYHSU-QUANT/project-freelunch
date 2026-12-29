@@ -122,7 +122,7 @@ def test_every_kind_has_a_valid_example() -> None:
         ("settlement", {"conversion": "x"}, "conversion"),
         ("other_cost", LINE, "unrecorded-cost line"),
         ("other_cost", {"amount_micro_usd": 2}, "months must add up"),
-        ("other_cost", {"original_id": 6}, "months of its original|names its original"),
+        ("other_cost", {"original_id": 6}, "names its original"),
         ("opening_spend", {"daily_micro_usd": None}, "daily portion"),
         ("opening_spend", {"daily_micro_usd": 6}, "daily portion"),
         ("opening_spend", {"daily_micro_usd": -1}, "daily portion"),
