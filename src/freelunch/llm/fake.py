@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from freelunch.llm.client import ModelRequest, Reply
 
-INPUT_USD = Decimal("0.000001")  # What the fake provider charges per token.
+INPUT_USD = Decimal("0.000001")  # The list price of `fake/small`, whichever model is asked.
 OUTPUT_USD = Decimal("0.000005")
 TEXT = "This is a fake reply."
 

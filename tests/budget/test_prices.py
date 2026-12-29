@@ -1,6 +1,6 @@
 """The most a call can cost, and which reported costs count."""
 
-from decimal import Decimal
+from decimal import ROUND_DOWN, Context, Decimal, localcontext
 
 import pytest
 
@@ -24,6 +24,11 @@ def test_the_worst_case_counts_all_input_and_output_tokens() -> None:
     assert worst_case(["fake/small"], "", 1) == 100 + 5
     assert worst_case(["fake/small"], "abc", 1) == 103 + 5
     assert worst_case(["fake/small"], "", 10) == 100 + 50
+
+
+def test_the_worst_case_ignores_other_decimal_settings() -> None:
+    with localcontext(Context(prec=1, rounding=ROUND_DOWN)):
+        assert worst_case(["fake/small"], "x" * 90, 1) == 195
 
 
 def test_input_counts_one_token_for_every_byte_of_text() -> None:

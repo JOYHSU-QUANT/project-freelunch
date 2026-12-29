@@ -137,6 +137,7 @@ flowchart TD
 | Caller choices | The caller chooses the model, any fallback models, and maximum output tokens. |
 | Input tokens | Use an upper bound that can never be below the true count: one token for each UTF-8 byte of the prompt, plus 100 for what the provider adds around it. |
 | New models | A PR that approves a model confirms its list price, that this bound holds for it, and that it charges for nothing but tokens, or adds what is missing. |
+| Plain values | `budget` reads each value of a request once and accepts only plain text, whole numbers, and tuples, so what it checks and prices is what it sends. |
 | Request | Send exactly the models and maximum output tokens used for the reservation. |
 | Oversized reservation | Reject it without reducing the request. |
 | Timeout | Require one for every request. |
@@ -162,7 +163,7 @@ Refuse when money or permissions are uncertain.
 | Rejections | `budget` returns a typed [reason](#rejection-reasons) for every rejection, including an unreadable ledger. |
 | Cost in an error | An error response that reports a usable cost settles at that cost. |
 | Failed calls | `budget` returns the settled cost and the error, and the settlement stores why it does not use a reported cost. |
-| Settlement failure | `budget` returns the call ID and amount. |
+| Settlement failure | `budget` returns the call ID, the amount, and the answer or error of the call. |
 | Interrupted settlement | It saves the unrecorded cost first, then lets the interrupt end the process. |
 | Unsaved cost | `budget` raises a `SystemExit`, which nothing may catch, with the call ID, reservation time, and amount. |
 | Run log | `agent` writes every rejection and settlement failure to it. |
@@ -177,9 +178,9 @@ run continue, so whatever would also reject the cheapest possible call comes bef
 | Reason | When |
 |---|---|
 | `step_limit`, `time_limit` | The run has reached its step or time limit, or the call's timeout does not fit. |
-| `invalid_request` | The request has no model, no valid text, or maximum output tokens that are not a whole number above zero. |
+| `invalid_request` | The models are not a tuple of names, the prompt is not valid text, or the maximum output tokens are not a whole number above zero. |
 | `unapproved_model` | A model that may answer is not in the approved list, which also holds every known price. |
-| `unreadable_ledger` | The ledger is missing, damaged, or cannot be read. |
+| `unreadable_ledger` | The ledger is missing, damaged, or cannot be read, or its unrecorded-cost file cannot be checked. |
 | `mark_mismatch` | A fake model has a live ledger, or a real provider has a test ledger. |
 | `ledger_busy` | Another connection kept the ledger locked for longer than the bounded wait. |
 | `clock_behind` | The clock is behind the ledger's latest entry. |

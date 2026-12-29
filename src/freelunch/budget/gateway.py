@@ -83,19 +83,19 @@ class Answered:
 
 @dataclass(frozen=True)
 class Failed:
-    """The model gave no answer. The call is settled at `cost_micro_usd`."""
+    """The model gave no answer. `note` is as for an answered call."""
 
     call_id: str
     cost_micro_usd: int
+    note: str | None
     detail: str
 
 
 @dataclass(frozen=True)
 class SettlementFailed:
-    """The cost is saved beside the ledger, and every further call is rejected."""
+    """The cost of `call` is saved beside the ledger, and every further call is rejected."""
 
-    call_id: str
-    cost_micro_usd: int
+    call: Answered | Failed
     detail: str
 
 
@@ -151,10 +151,10 @@ class Gateway:
 
     def call(self, request: CallRequest) -> Outcome:
         """Make one call. Asking again after a failure is a new call with its own cost."""
-        invalid = _invalid(request)
-        if invalid:
-            return invalid
-        reserved = worst_case(request.models, request.prompt, request.max_output_tokens)
+        checked = _checked(request)
+        if isinstance(checked, Rejected):
+            return checked
+        reserved = worst_case(checked.models, checked.prompt, checked.max_output_tokens)
         call_id = str(uuid.uuid4())
         try:
             ledger = open_ledger_for_model(
@@ -176,22 +176,11 @@ class Gateway:
                 return _ledger_rejection(error)
             if rejected:
                 return rejected
-            result = self._send(request)
-            [cost, note] = _cost(result, reserved)
-            failure = self._settle(ledger, UnrecordedCost(call_id, cost, writer.now, note))
-        if failure:
-            return failure
-        if isinstance(result, Exception):
-            return Failed(call_id, cost, f"{type(result).__name__}: {result}")
-        return Answered(
-            call_id,
-            cost,
-            note,
-            result.text,
-            result.model,
-            result.input_tokens,
-            result.output_tokens,
-        )
+            call = _outcome(call_id, self._send(checked), reserved)
+            failure = self._settle(
+                ledger, UnrecordedCost(call_id, call.cost_micro_usd, writer.now, call.note)
+            )
+        return SettlementFailed(call, failure) if failure else call
 
     def _rejection(self, ledger: Ledger, today: str, reserved: int) -> Rejected | None:
         """Why this call may not be made now.
@@ -223,20 +212,14 @@ class Gateway:
             )
         return None
 
-    def _send(self, request: CallRequest) -> Reply | Exception:
+    def _send(self, request: ModelRequest) -> Reply | Exception:
         try:
-            return self._model.send(
-                ModelRequest(
-                    request.models,
-                    request.prompt,
-                    request.max_output_tokens,
-                    limits.CALL_TIMEOUT_SECONDS,
-                )
-            )
+            return self._model.send(request)
         except Exception as error:  # noqa: BLE001 - whatever failed, the call may cost money
             return error
 
-    def _settle(self, ledger: Ledger, cost: UnrecordedCost) -> SettlementFailed | None:
+    def _settle(self, ledger: Ledger, cost: UnrecordedCost) -> str | None:
+        """Write the settlement, or save its cost and return why it could not be written."""
         try:
             with ledger.write() as writer:
                 writer.settle(cost.call_id, cost.micro_usd, reason=cost.reason)
@@ -245,9 +228,7 @@ class Gateway:
             self._save(cost, error)
             if not isinstance(error, Exception):
                 raise
-            return SettlementFailed(
-                cost.call_id, cost.micro_usd, f"{type(error).__name__}: {error}"
-            )
+            return _described(error)
         return None
 
     def _save(self, cost: UnrecordedCost, settlement_error: BaseException) -> None:
@@ -256,26 +237,58 @@ class Gateway:
         except BaseException as error:  # Even an interrupt must not hide the cost.
             raise UnsavedCostError(
                 f"call {cost.call_id}, reserved at {cost.reserved_at}, cost {cost.micro_usd}"
-                f" micro-USD, which could not be settled ({settlement_error}) or saved ({error});"
+                f" micro-USD, which could not be settled ({_described(settlement_error)}) or saved"
+                f" ({_described(error)});"
                 " settle it with freelunch.admin before the next run"
             ) from error
 
 
-def _invalid(request: CallRequest) -> Rejected | None:
-    """Why no reservation can be calculated for this request."""
-    tokens = request.max_output_tokens
+def _checked(request: CallRequest) -> ModelRequest | Rejected:
+    """What to send, or why it may not be.
+
+    It takes each value once and only as a plain type, so what is checked, priced, and sent cannot
+    differ.
+    """
+    [models, prompt, tokens] = request.models, request.prompt, request.max_output_tokens
     if type(tokens) is not int or tokens < 1:
         return Rejected(Reason.INVALID_REQUEST, "the maximum output tokens must be at least 1")
-    try:
-        request.prompt.encode()
-    except UnicodeEncodeError as error:
-        return Rejected(Reason.INVALID_REQUEST, f"the prompt is not valid text: {error}")
-    if not request.models:
-        return Rejected(Reason.INVALID_REQUEST, "the request names no model")
-    unapproved = [model for model in request.models if model not in APPROVED]
+    if type(models) is not tuple or not models or any(type(model) is not str for model in models):
+        return Rejected(Reason.INVALID_REQUEST, "the models must be a tuple of at least one name")
+    if type(prompt) is not str or _is_broken(prompt):
+        return Rejected(Reason.INVALID_REQUEST, "the prompt is not valid text")
+    unapproved = [model for model in models if model not in APPROVED]
     if unapproved:
         return Rejected(Reason.UNAPPROVED_MODEL, f"not approved: {', '.join(unapproved)}")
-    return None
+    return ModelRequest(models, prompt, tokens, limits.CALL_TIMEOUT_SECONDS)
+
+
+def _is_broken(text: str) -> bool:
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
+def _outcome(call_id: str, result: Reply | Exception, reserved: int) -> Answered | Failed:
+    """What to settle a sent call at, and what to tell the caller."""
+    [cost, note] = _cost(result, reserved)
+    if isinstance(result, Exception):
+        return Failed(call_id, cost, note, _described(result))
+    return Answered(
+        call_id,
+        cost,
+        note,
+        result.text,
+        result.model,
+        result.input_tokens,
+        result.output_tokens,
+    )
+
+
+def _described(error: BaseException) -> str:
+    """The error with its type, because some errors have no message."""
+    return f"{type(error).__name__}: {error}"
 
 
 def _cost(result: Reply | Exception, reserved: int) -> tuple[int, str | None]:

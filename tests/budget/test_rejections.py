@@ -1,6 +1,7 @@
 """Every reason a call is rejected, before anything is sent or reserved."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -15,12 +16,46 @@ from freelunch.ledger import (
     unrecorded_path,
 )
 from freelunch.llm import FakeModel, ModelTimeoutError
-from tests.budget.conftest import LARGEST, REQUEST, RESERVED, assert_rejected, open_for_calls
+from tests.budget.conftest import (
+    LARGEST,
+    REQUEST,
+    RESERVED,
+    ActingModel,
+    assert_rejected,
+    open_for_calls,
+)
 from tests.conftest import START, ControlledClock
-from tests.ledger.conftest import entries
+from tests.ledger.conftest import entries, raw
 from tests.worker import CONTEXT, exit_code, start_worker
 
 ONE_OVER = CallRequest(LARGEST.models, "x", LARGEST.max_output_tokens)
+
+
+class ShortText(str):
+    """Text that claims to hold no bytes, which would make it cheap."""
+
+    def encode(self, encoding: str = "utf-8", errors: str = "strict") -> bytes:
+        return b""
+
+
+class Disguised(str):
+    """A model name that passes for an approved one."""
+
+    def __eq__(self, other: object) -> bool:
+        return other == "fake/small"
+
+    def __hash__(self) -> int:
+        return hash("fake/small")
+
+
+class ChangingModels(tuple[str, ...]):
+    """An approved model when it is checked, and another one later."""
+
+    def __new__(cls) -> "ChangingModels":
+        return super().__new__(cls, ("other/model",))
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(("fake/small",))
 
 
 class RealModel(FakeModel):
@@ -49,10 +84,16 @@ def test_the_limits_are_those_of_the_experiment_rules() -> None:
         (CallRequest(("fake/small",), "", True), Reason.INVALID_REQUEST),
         (CallRequest(("fake/small",), "\ud800", 1), Reason.INVALID_REQUEST),
         (CallRequest((), "", 1), Reason.INVALID_REQUEST),
+        (CallRequest(("fake/small",), "", 1.5), Reason.INVALID_REQUEST),  # type: ignore[arg-type]
+        (CallRequest(("fake/small",), b"x", 1), Reason.INVALID_REQUEST),  # type: ignore[arg-type]
+        (CallRequest(("fake/small",), ShortText("x"), 1), Reason.INVALID_REQUEST),
+        (CallRequest((1,), "", 1), Reason.INVALID_REQUEST),  # type: ignore[arg-type]
+        (CallRequest((Disguised("other/model"),), "", 1), Reason.INVALID_REQUEST),
+        (CallRequest(ChangingModels(), "", 1), Reason.INVALID_REQUEST),
         (CallRequest(("other/model",), "", 1), Reason.UNAPPROVED_MODEL),
         (CallRequest(("fake/small", "other/model"), "", 1), Reason.UNAPPROVED_MODEL),
         (ONE_OVER, Reason.CALL_LIMIT),
-        (CallRequest(("fake/small",), "", 10**5000), Reason.CALL_LIMIT),
+        (CallRequest(("fake/small",), "", 10**1_000_010), Reason.CALL_LIMIT),
     ],
     ids=[
         "no-output",
@@ -60,6 +101,12 @@ def test_the_limits_are_those_of_the_experiment_rules() -> None:
         "boolean-output",
         "invalid-text",
         "no-model",
+        "fractional-output",
+        "bytes",
+        "text-that-hides-its-length",
+        "number-as-model",
+        "disguised-model",
+        "changing-models",
         "unapproved",
         "unapproved-fallback",
         "over-the-call-limit",
@@ -200,9 +247,11 @@ def test_a_second_caller_cannot_reserve_while_another_is_writing(
 def test_a_reservation_that_cannot_be_written_rejects_the_call(
     path: Path, clock: ControlledClock, model: FakeModel, gateway: Gateway
 ) -> None:
-    # SQLite keeps its rollback journal here, so it cannot begin to write.
-    path.with_name(f"{path.name}-journal").mkdir()
-    assert_rejected(gateway, Reason.LEDGER_WRITE_FAILED)
+    path.chmod(0o444)
+    try:
+        assert_rejected(gateway, Reason.LEDGER_WRITE_FAILED)
+    finally:
+        path.chmod(0o644)  # Windows cannot delete a read-only file.
     assert model.requests == []
 
 
@@ -234,3 +283,65 @@ def test_an_earlier_call_uses_up_the_limits(new_path: Path, clock: ControlledClo
     gateway = Gateway(new_path, clock, FakeModel([ModelTimeoutError("too slow")]))
     assert isinstance(gateway.call(REQUEST), Failed)
     assert_rejected(gateway, Reason.DAY_LIMIT, CallRequest(("fake/small",), "", 1))
+
+
+def test_a_lowered_correction_restores_no_allowance(new_path: Path, clock: ControlledClock) -> None:
+    open_for_calls(new_path, clock, month=400_000, day=400_000)
+    gateway = Gateway(new_path, clock, FakeModel([ModelTimeoutError("too slow")]))
+    assert isinstance(gateway.call(LARGEST), Failed)
+    with open_ledger(new_path, clock) as ledger, ledger.write() as writer:
+        writer.correct(ledger.entries()[-1].id, 0)
+    assert_rejected(gateway, Reason.DAY_LIMIT)
+
+
+def test_the_check_and_the_reservation_share_one_transaction(path: Path) -> None:
+    class CountingClock(ControlledClock):
+        transactions = 0  # Each one reads the clock once.
+
+        def now(self) -> datetime:
+            self.transactions += 1
+            return super().now()
+
+    clock = CountingClock()
+    before_sending = []
+    model = ActingModel(lambda: before_sending.append(clock.transactions))
+    assert isinstance(Gateway(path, clock, model).call(REQUEST), Answered)
+    assert before_sending == [1]
+
+
+def test_the_first_reason_in_the_documented_order_is_given(
+    new_path: Path, clock: ControlledClock
+) -> None:
+    """Every cause is present at first, and each step removes the one just given."""
+    missing = new_path.with_name("missing.db")
+    unapproved = CallRequest(("other/model",), "", 1)
+    model = FakeModel()
+    assert_rejected(
+        Gateway(missing, clock, model),
+        Reason.INVALID_REQUEST,
+        CallRequest(("other/model",), "", 0),
+    )
+    assert_rejected(Gateway(missing, clock, model), Reason.UNAPPROVED_MODEL, unapproved)
+    assert_rejected(Gateway(missing, clock, RealModel()), Reason.UNREADABLE_LEDGER, ONE_OVER)
+
+    with open_ledger(new_path, clock) as ledger, ledger.write() as writer:
+        writer.opening_spend(10_000_000, 500_000)
+    unrecorded_path(new_path).touch()
+    clock.advance(seconds=-1)
+    gateway = Gateway(new_path, clock, model, busy_seconds=0)
+    with raw(new_path) as other:
+        other.execute("BEGIN IMMEDIATE")
+        assert_rejected(Gateway(new_path, clock, RealModel()), Reason.MARK_MISMATCH, ONE_OVER)
+        assert_rejected(gateway, Reason.LEDGER_BUSY, ONE_OVER)
+    assert_rejected(gateway, Reason.CLOCK_BEHIND, ONE_OVER)
+    clock.advance(seconds=1)
+    assert_rejected(gateway, Reason.UNRECORDED_COST, ONE_OVER)
+    unrecorded_path(new_path).unlink()
+    assert_rejected(gateway, Reason.STOPPED, ONE_OVER)
+    with open_ledger(new_path, clock) as ledger, ledger.write() as writer:
+        writer.resume("ready")
+    assert_rejected(gateway, Reason.BLOCKED, ONE_OVER)
+    with open_ledger(new_path, clock) as ledger, ledger.write() as writer:
+        writer.lift("ready")
+    assert_rejected(gateway, Reason.MONTH_LIMIT, ONE_OVER)
+    assert model.requests == []

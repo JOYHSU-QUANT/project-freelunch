@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from freelunch.ledger.errors import UnreadableLedgerError
 from freelunch.ledger.paths import unrecorded_path
 
 
@@ -18,9 +19,16 @@ class UnrecordedCost:
     reason: str | None = None  # Why it is not the reported cost, for the settlement to store.
 
 
-def has_unrecorded_costs(ledger: Path) -> bool:
+def has_unrecorded_costs(ledger: Path, *, look: Callable[[Path], object] = os.lstat) -> bool:
     """Whether a cost waits for a repair. A broken link counts, because nothing explains it."""
-    return os.path.lexists(unrecorded_path(ledger))
+    path = unrecorded_path(ledger)
+    try:
+        look(path)
+    except FileNotFoundError:
+        return False
+    except OSError as error:  # Not being able to look does not mean there is none.
+        raise UnreadableLedgerError(f"cannot check {path}: {error.strerror}") from error
+    return True
 
 
 def save_unrecorded_cost(

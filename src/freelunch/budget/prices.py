@@ -3,13 +3,14 @@
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from decimal import ROUND_CEILING, Context, Decimal
+from decimal import ROUND_CEILING, Context, Decimal, localcontext
 from types import MappingProxyType
 
 # Room for what a provider adds around the prompt, such as role markers.
 EXTRA_INPUT_TOKENS = 100
 
 _MOST_USD = Decimal(2**63)  # A million times what a ledger can store.
+_MOST_TOKENS = 2**63  # Far above the limit of one call, and still quick to multiply.
 _ROUND_UP = Context(prec=100, rounding=ROUND_CEILING)
 
 
@@ -42,13 +43,15 @@ def worst_case(models: Iterable[str], prompt: str, max_output_tokens: int) -> in
     """The most a request can cost in micro-USD, whichever of the approved models answers."""
     # A token is never less than one byte of text, so there are at most this many.
     input_tokens = len(prompt.encode()) + EXTRA_INPUT_TOKENS
+    output_tokens = min(max_output_tokens, _MOST_TOKENS)
     prices = [APPROVED[model] for model in models]
-    return round_up(
-        max(
-            input_tokens * price.input_usd + max_output_tokens * price.output_usd
-            for price in prices
+    with localcontext(_ROUND_UP):  # So no other code's decimal settings can lower it.
+        return round_up(
+            max(
+                input_tokens * price.input_usd + output_tokens * price.output_usd
+                for price in prices
+            )
         )
-    )
 
 
 # No request can reserve less than this.

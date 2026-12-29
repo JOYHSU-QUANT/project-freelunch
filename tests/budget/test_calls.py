@@ -43,9 +43,10 @@ def _reply(cost_usd: object) -> Reply:
 def test_an_answered_call_is_settled_at_its_reported_cost(
     path: Path, clock: ControlledClock
 ) -> None:
-    outcome = Gateway(path, clock, FakeModel([_reply(USD)])).call(REQUEST)
+    model = FakeModel([Reply("hello", "fake/large", 3, 4, USD)])
+    outcome = Gateway(path, clock, model).call(REQUEST)
     assert isinstance(outcome, Answered)
-    assert outcome == Answered(outcome.call_id, COST, None, "hello", "fake/small", 3, 4)
+    assert outcome == Answered(outcome.call_id, COST, None, "hello", "fake/large", 3, 4)
     [reservation, settlement] = entries(path, clock)[-2:]
     assert (reservation.kind, reservation.amount_micro_usd) == (Kind.RESERVATION, RESERVED)
     assert (settlement.kind, settlement.amount_micro_usd) == (Kind.SETTLEMENT, COST)
@@ -142,7 +143,7 @@ def test_a_call_without_an_answer_settles_as_the_error_rules_require(
 ) -> None:
     outcome = Gateway(path, clock, FakeModel([error])).call(REQUEST)
     assert isinstance(outcome, Failed)
-    assert outcome == Failed(outcome.call_id, cost, f"{type(error).__name__}: {error}")
+    assert outcome == Failed(outcome.call_id, cost, reason, f"{type(error).__name__}: {error}")
     settlement = entries(path, clock)[-1]
     assert (settlement.kind, settlement.amount_micro_usd) == (Kind.SETTLEMENT, cost)
     assert settlement.reason == reason
@@ -215,11 +216,12 @@ def test_a_failed_settlement_saves_the_cost_and_rejects_every_further_call(
 ) -> None:
     outcome = failing.call(REQUEST)
     assert isinstance(outcome, SettlementFailed)
-    assert outcome.cost_micro_usd == 2000
+    assert isinstance(outcome.call, Answered)
+    assert (outcome.call.text, outcome.call.cost_micro_usd) == ("hello", 2000)
     assert outcome.detail == "LedgerBusyError: another connection is using the ledger"
     [line] = unrecorded_path(path).read_text(encoding="utf-8").splitlines()
     assert json.loads(line.partition(" ")[2]) == {
-        "call_id": outcome.call_id,
+        "call_id": outcome.call.call_id,
         "cost_micro_usd": 2000,
         "reserved_at": START,
         "reason": None,
@@ -284,8 +286,10 @@ def test_a_second_interrupt_while_saving_still_shows_the_cost(
 
     clock.advance(seconds=1)
     model = ActingModel(lambda: clock.advance(seconds=-1), [_reply(USD)])
-    with pytest.raises(UnsavedCostError, match="cost 200 micro-USD"):
+    with pytest.raises(UnsavedCostError) as raised:
         Gateway(path, clock, model, save=interrupt).call(REQUEST)
+    assert "cost 200 micro-USD, which could not be settled (ClockBehindError: " in str(raised.value)
+    assert "or saved (KeyboardInterrupt: )" in str(raised.value)
 
 
 def test_a_cost_that_cannot_be_saved_ends_the_process_and_shows_the_call(

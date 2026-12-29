@@ -40,6 +40,9 @@ class ModelTimeoutError(ModelError):
 class NotSentError(ModelError):
     """The request provably never left, e.g. because the connection was refused."""
 
+    def __init__(self, message: str) -> None:
+        super().__init__(message)  # It has no cost to report.
+
 
 class ModelClient(Protocol):
     @property

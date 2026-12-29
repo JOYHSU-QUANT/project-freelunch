@@ -229,7 +229,7 @@ class Ledger:
         """What new opening spend must leave out, for the UTC day `today` and its month.
 
         It holds earlier opening spend, open reservations, and what settled calls cost after
-        correction. Check limits with `counted_for_limits`, where a lowered cost restores nothing.
+        correction. Check limits with `counted_for_limits`, which never goes below a settlement.
         """
         return self._spending(_COUNTED_FOR_OPENING_SPEND, today)
 
@@ -293,7 +293,7 @@ def _whole_entry[**P](
 
 
 class Writer:
-    """Appends entries within one transaction. Every method returns the new entry's ID.
+    """Appends entries within one transaction. Every method that adds an entry returns its ID.
 
     Only `Ledger.write` makes one. The database rejects an entry that breaks a rule. That undoes
     the whole transaction, and `write` raises the error again if the caller caught it.
