@@ -248,6 +248,28 @@ def test_a_failed_move_is_refused_and_leaves_no_ledger(
     assert "the folder is read-only" in capsys.readouterr().err
 
 
+def test_create_holds_the_admin_lock_until_the_ledger_has_its_name(human: Human) -> None:
+    def move(source: Path, target: Path) -> None:
+        with pytest.raises(LockHeldError), commands._admin_lock(ledger_path("main")):
+            pass
+        os.rename(source, target)
+
+    assert human.run(*CREATE, rename=move) == 0
+
+
+def test_create_lists_leftover_files_before_it_asks(
+    human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    Path("data").mkdir()
+    leftover = Path("data") / "main.db.tmp-20261201T000000000000Z"
+    leftover.touch()
+    seen: list[str] = []
+    human.at_prompt = lambda: seen.append(capsys.readouterr().out)
+    assert human.run(*CREATE) == 0
+    [shown] = seen
+    assert str(leftover) in shown
+
+
 def test_create_is_refused_while_a_run_is_active(
     human: Human, capsys: pytest.CaptureFixture[str]
 ) -> None:

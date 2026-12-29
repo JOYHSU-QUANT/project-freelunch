@@ -190,7 +190,7 @@ def _stop(path: Path, options: argparse.Namespace, clock: UtcClock) -> str:
     except ClockBehindError as error:
         # No call can be reserved now either, but that ends once the clock catches up.
         raise RefusedError(
-            f"no stop was recorded, because {error}; correct the clock, then run stop again"
+            f"no stop was recorded, because {error}; run stop again once the clock has passed that"
         ) from error
     return f"Stopped, as entry {entry} of {path.resolve()}."
 
