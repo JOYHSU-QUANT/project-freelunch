@@ -159,8 +159,6 @@ flowchart LR
 
 | Item | When |
 |---|---|
-| Define the fixed set of rejection reasons in the [architecture](../architecture.md#errors) | Before PR 2 |
-| Set the call timeout in `budget/limits.py` and the approved model list | In PR 2 |
 | Add backup rules and which backups can be restored, including other schema versions, to the [ledger rules](../ledger.md), with item 5 of issue #5 | Before PR 3 |
 | Define run log fields, kept summaries, and redaction in the [architecture](../architecture.md) | Before PR 4 |
 | Set the step and run time limits in `budget/limits.py` | In PR 4 |

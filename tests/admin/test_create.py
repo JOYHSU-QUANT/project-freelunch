@@ -1,7 +1,6 @@
 """Creating a ledger under a temporary name and moving it to its final name."""
 
 import os
-import sys
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -11,12 +10,10 @@ import pytest
 from freelunch.admin import commands
 from freelunch.ledger import Kind, Mark, MissingLedgerError, ledger_path, open_ledger
 from freelunch.state import LockHeldError, run_lock
-from tests.admin.conftest import Human, entries
+from tests.admin.conftest import Human
 from tests.conftest import START, ControlledClock
+from tests.ledger.conftest import dangling_link, entries
 from tests.worker import CRASH, exit_code, start_worker
-
-if sys.platform == "win32":
-    import _winapi
 
 CREATE = ("create", "main", "--mark", "test")
 TEMPORARY = "main.db.tmp-20261224T031500123456Z"  # At START.
@@ -157,21 +154,10 @@ def test_a_file_in_place_of_the_folder_is_explained(
     assert f"{Path('data').resolve()} is not a folder" in capsys.readouterr().err
 
 
-def _dangling_link(path: Path) -> None:
-    """A link to nothing, which `exists` does not see and a move on Linux would replace."""
-    target = Path("gone")
-    target.mkdir()
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(target), str(path))  # A symlink would need extra rights.
-    else:
-        path.symlink_to(target)
-    target.rmdir()
-
-
 def test_create_refuses_a_name_taken_by_a_link_to_nothing(human: Human) -> None:
     Path("data").mkdir()
     link = ledger_path("main")
-    _dangling_link(link)
+    dangling_link(link)
     assert not link.exists()
     assert human.run(*CREATE) == 1
     assert human.prompts == 0

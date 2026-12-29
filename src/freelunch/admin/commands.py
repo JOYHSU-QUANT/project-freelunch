@@ -22,6 +22,7 @@ from freelunch.ledger import (
     archived_files,
     companion_paths,
     create_ledger,
+    has_unrecorded_costs,
     ledger_path,
     open_ledger,
     require_ledger,
@@ -268,10 +269,11 @@ def _plan_control(
 def _plan_opening_spend(
     path: Path, ledger: Ledger, today: str, options: argparse.Namespace
 ) -> Plan:
-    unrecorded = unrecorded_path(path)
-    if os.path.lexists(unrecorded):
+    if has_unrecorded_costs(path):
         # Its calls still count as their reservations, which a repair can lower.
-        raise RefusedError(f"the unrecorded costs in {unrecorded} must be repaired first")
+        raise RefusedError(
+            f"the unrecorded costs in {unrecorded_path(path)} must be repaired first"
+        )
     archived = archived_files(path)
     if archived:
         names = ", ".join(str(file) for file in archived)

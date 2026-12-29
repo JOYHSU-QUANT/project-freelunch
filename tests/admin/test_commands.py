@@ -10,11 +10,11 @@ import pytest
 
 from freelunch.admin import commands
 from freelunch.admin.commands import main
-from freelunch.ledger import Kind, Mark, create_ledger, ledger_path, open_ledger
+from freelunch.ledger import Kind, open_ledger
 from freelunch.state import run_lock
-from tests.admin.conftest import Human, entries
+from tests.admin.conftest import Human
 from tests.conftest import START, ControlledClock
-from tests.ledger.conftest import crash_during_a_write
+from tests.ledger.conftest import crash_during_a_write, create_main, entries
 from tests.worker import CRASH, exit_code, start_worker
 
 
@@ -44,10 +44,7 @@ def ready(path: Path, human: Human) -> Path:
 @pytest.fixture
 def old_ledger() -> Path:
     """A ledger from long ago, so the real clock of any computer can write to it."""
-    path = ledger_path("main")
-    path.parent.mkdir()
-    create_ledger(path, ControlledClock("2000-01-01T00:00:00Z"), Mark.TEST)
-    return path
+    return create_main(ControlledClock("2000-01-01T00:00:00Z"))
 
 
 def _spending(path: Path, clock: ControlledClock) -> tuple[int | None, int | None]:

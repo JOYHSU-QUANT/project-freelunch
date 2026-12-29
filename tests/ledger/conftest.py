@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -9,9 +10,12 @@ from typing import Any
 
 import pytest
 
-from freelunch.ledger import Ledger, Mark, create_ledger, open_ledger
+from freelunch.ledger import Entry, Ledger, Mark, create_ledger, ledger_path, open_ledger
 from tests.conftest import ControlledClock
 from tests.worker import CRASH
+
+if sys.platform == "win32":
+    import _winapi
 
 
 @contextmanager
@@ -33,6 +37,30 @@ def crash_during_a_write(path: str, now: str) -> None:
         for _ in range(100):
             writer.stop("x" * 1000)
         os._exit(CRASH)
+
+
+def entries(path: Path, clock: ControlledClock) -> list[Entry]:
+    with open_ledger(path, clock, read_only=True) as ledger:
+        return ledger.entries()
+
+
+def create_main(clock: ControlledClock) -> Path:
+    """The new test ledger `main` in the data folder, stopped and blocked."""
+    path = ledger_path("main")
+    path.parent.mkdir()
+    create_ledger(path, clock, Mark.TEST)
+    return path
+
+
+def dangling_link(path: Path) -> None:
+    """A link to nothing, which `exists` does not see and a move on Linux would replace."""
+    target = Path("gone")
+    target.mkdir()
+    if sys.platform == "win32":
+        _winapi.CreateJunction(str(target), str(path))  # A symlink would need extra rights.
+    else:
+        path.symlink_to(target)
+    target.rmdir()
 
 
 def insert_entry(connection: sqlite3.Connection, **fields: Any) -> int:

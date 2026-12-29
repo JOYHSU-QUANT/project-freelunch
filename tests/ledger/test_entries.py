@@ -433,6 +433,18 @@ def test_entries_and_their_time_can_be_read_inside_the_transaction(
         assert ledger.counted_for_opening_spend("2026-12-24") == Spending(5, 5)
 
 
+def test_a_late_clock_is_refused_before_adding_anything(
+    ledger: Ledger, clock: ControlledClock
+) -> None:
+    before = ledger.entries()
+    with ledger.write() as writer:
+        writer.check_ready()
+    assert ledger.entries() == before
+    clock.advance(seconds=-1)
+    with pytest.raises(ClockBehindError), ledger.write() as writer:
+        writer.check_ready()
+
+
 def test_counted_spending_puts_each_call_in_the_day_of_its_reservation(
     ledger: Ledger, clock: ControlledClock
 ) -> None:
@@ -467,6 +479,26 @@ def test_counted_spending_has_corrected_costs_in_full_and_no_refund(ledger: Ledg
         writer.correct(original, 80)
         writer.refund(original, 50)
     assert ledger.counted_for_opening_spend("2026-12-24") == Spending(110, 110)
+
+
+@pytest.mark.parametrize(
+    ("corrections", "counted"),
+    [([], 20), ([30], 30), ([200, 30], 30), ([10], 20), ([10, 15], 20), ([200, 10], 20)],
+)
+def test_limits_count_the_latest_cost_but_never_less_than_the_settlement(
+    ledger: Ledger, corrections: list[int], counted: int
+) -> None:
+    with ledger.write() as writer:
+        writer.opening_spend(1000, 500)
+        writer.reserve("open", 7)
+        writer.reserve("a", 300)
+        settlement = writer.settle("a", 20)
+        for micro_usd in corrections:
+            writer.correct(settlement, micro_usd)
+        writer.refund(settlement, 5)
+    assert ledger.counted_for_limits("2026-12-24") == Spending(1007 + counted, 507 + counted)
+    assert ledger.counted_for_limits("2026-12-25") == Spending(1007 + counted, 0)
+    assert ledger.counted_for_limits("2027-01-01") == Spending(0, 0)
 
 
 def test_counted_spending_has_only_opening_spend_besides_calls(

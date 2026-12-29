@@ -22,6 +22,7 @@ from freelunch.ledger.paths import (
 )
 from freelunch.ledger.schema import Kind, Mark
 from freelunch.ledger.store import (
+    BUSY_SECONDS,
     Entry,
     Ledger,
     Spending,
@@ -33,8 +34,14 @@ from freelunch.ledger.store import (
     require_ledger,
     utc_day,
 )
+from freelunch.ledger.unrecorded import (
+    UnrecordedCost,
+    has_unrecorded_costs,
+    save_unrecorded_cost,
+)
 
 __all__ = [
+    "BUSY_SECONDS",
     "ClockBehindError",
     "Entry",
     "InvalidLedgerNameError",
@@ -50,15 +57,18 @@ __all__ = [
     "RejectedEntryError",
     "Spending",
     "UnreadableLedgerError",
+    "UnrecordedCost",
     "UnrecordedLine",
     "Writer",
     "archived_files",
     "companion_paths",
     "create_ledger",
+    "has_unrecorded_costs",
     "ledger_path",
     "open_ledger",
     "open_ledger_for_model",
     "require_ledger",
+    "save_unrecorded_cost",
     "temporary_files",
     "temporary_path",
     "unrecorded_path",

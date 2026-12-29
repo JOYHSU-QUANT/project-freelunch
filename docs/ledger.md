@@ -23,7 +23,7 @@ for modules, model calls, and errors.
 | Opening spend | Yes, in its UTC day and month | As a cost |
 | Reservation | Until settled | No |
 | Settlement | Yes | As a cost |
-| Settlement correction | Only if it raises cost | Yes |
+| Settlement correction | Yes, but it never lowers the call below its settlement | Yes |
 | Other cost, income, refund, and their corrections | No | Yes |
 | Credit purchase | No | Only its fee, as an other cost |
 | Create, restore, stop, resume, block, lift | No | No |
@@ -36,6 +36,7 @@ for modules, model calls, and errors.
 | Call period | Settlements and their corrections use the reservation's UTC day and month, whenever they are written. |
 | Stored months | A settlement stores its reservation's UTC month. Other costs and income store the months they cover. Opening spend stores none and counts in the UTC month it was written. |
 | Corrections | Append a signed difference that references the original entry and counts in the same months. A zero difference is valid only when it names an unrecorded-cost line. |
+| Corrections and limits | A corrected call counts toward spending limits as its latest correct amount or its settlement, whichever is higher, so a mistyped correction can be undone but spent allowance never returns. |
 | Corrected months | Split the correct total as if it had been entered first, then store each month's difference. Correcting 100 to 101 over three months turns 34/33/33 into 34/34/33, so the correction stores 0/1/0. |
 | Correctable entries | Only settlements, other costs, income, and refunds can be corrected. |
 | Refunds | Reference the settlement, other cost, or income they return, and count only in its months. Split them in the proportions it counts for with its corrections, or over only the affected months for part of a period. Split evenly if it counts for nothing there. |
@@ -177,9 +178,10 @@ flowchart TD
 | File | Rule |
 |---|---|
 | Location | Keep it next to the ledger under its [final name](#storage-rules), so git ignores it. |
-| Format | Store one line per call with its call ID, amount, reservation time in UTC, and checksum. |
-| Append-only | Never rewrite a line. |
-| Durability | Flush each line to disk with `fsync` before continuing. |
+| Format | Store one line per call: the SHA-256 of its JSON text, a space, and that text. |
+| Fields | The JSON text holds `call_id`, `cost_micro_usd`, the reservation's UTC time as `reserved_at`, and as `reason` why the cost is not the reported one, or null. |
+| Append-only | Never rewrite a line, and start a new one after a line that was cut off. |
+| Durability | Flush each line to disk with `fsync` before continuing, and on Linux and macOS its folder as well. |
 | Startup | A file present at startup prevents a run. |
 
 For a ledger still in use, a human runs `admin` under the run lock:
@@ -209,6 +211,7 @@ flowchart TD
 | Interruption | Skipping equal settlements makes the command safe to repeat. |
 | Completion | Remove the file only after every line is repaired. |
 | Damaged or unmatched lines | The human reruns with the call ID and correct amount for each, named by its line number. |
+| Cost too large to store | The human reruns with the call ID and correct amount for its line, as for a damaged one. |
 | Handled lines | The settlement or correction stores the file, line number, and SHA-256 of the line's raw bytes without its newline in their own fields, never in the reason. A later run skips a line only when all three match. |
 | Duplicate lines | On a human rerun, a damaged or unmatched line whose call is already settled correctly is closed with a zero correction that names the line. An intact line equal to its settlement is skipped as the flowchart shows. |
 | Replaced or restored ledger | Use [create or restore](#create-or-restore) instead, which archives the file and counts its costs in opening spend. |

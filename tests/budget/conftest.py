@@ -1,0 +1,69 @@
+"""A ledger that allows calls, and a gateway to a fake model paid from it."""
+
+from collections.abc import Callable, Iterable
+from pathlib import Path
+
+import pytest
+
+from freelunch.budget import CallRequest, Gateway, Reason, Rejected
+from freelunch.ledger import open_ledger
+from freelunch.llm import FakeModel, ModelRequest, Reply
+from tests.conftest import ControlledClock
+from tests.ledger.conftest import create_main
+
+# With no prompt the input counts as 100 tokens, so this reserves 100 + 5 * 180 micro-USD.
+REQUEST = CallRequest(("fake/small",), "", 180)
+RESERVED = 1000
+# Reserves exactly the limit of one call, US$0.10.
+LARGEST = CallRequest(("fake/small",), "", 19_980)
+
+
+class ActingModel(FakeModel):
+    """Does something while the request is on its way."""
+
+    def __init__(
+        self, act: Callable[[], object], outcomes: Iterable[Reply | Exception] = ()
+    ) -> None:
+        super().__init__(outcomes)
+        self._act = act
+
+    def send(self, request: ModelRequest) -> Reply:
+        self._act()
+        return super().send(request)
+
+
+def assert_rejected(gateway: Gateway, reason: Reason, request: CallRequest = REQUEST) -> None:
+    outcome = gateway.call(request)
+    assert isinstance(outcome, Rejected)
+    assert outcome.reason is reason
+
+
+def open_for_calls(path: Path, clock: ControlledClock, month: int = 0, day: int = 0) -> None:
+    """Record opening spend and clear both controls."""
+    with open_ledger(path, clock) as ledger, ledger.write() as writer:
+        writer.stop("to record opening spend")
+        writer.opening_spend(month, day)
+        writer.resume("ready")
+        writer.lift("ready")
+
+
+@pytest.fixture
+def new_path(clock: ControlledClock) -> Path:
+    """The new test ledger `main`, still stopped and blocked."""
+    return create_main(clock)
+
+
+@pytest.fixture
+def path(new_path: Path, clock: ControlledClock) -> Path:
+    open_for_calls(new_path, clock)
+    return new_path
+
+
+@pytest.fixture
+def model() -> FakeModel:
+    return FakeModel()
+
+
+@pytest.fixture
+def gateway(path: Path, clock: ControlledClock, model: FakeModel) -> Gateway:
+    return Gateway(path, clock, model)
