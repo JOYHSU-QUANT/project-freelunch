@@ -41,7 +41,7 @@ def human(clock: ControlledClock) -> Human:
 
 @pytest.fixture
 def path(clock: ControlledClock) -> Path:
-    """The new test ledger `main`, which is stopped and blocked."""
+    """The new test ledger `main`, which is stopped and blocked since `START`."""
     path = ledger_path("main")
     path.parent.mkdir()
     create_ledger(path, clock, Mark.TEST)

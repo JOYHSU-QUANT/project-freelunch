@@ -12,6 +12,8 @@ from pathlib import Path
 from freelunch.admin.inputs import parser, usd
 from freelunch.clock import UtcClock
 from freelunch.ledger import (
+    ClockBehindError,
+    Entry,
     Kind,
     Ledger,
     LedgerError,
@@ -58,7 +60,8 @@ class Command:
 
 
 def on_terminal() -> bool:
-    return sys.stdin.isatty() and sys.stdout.isatty()
+    # A stream that was closed before the start is None.
+    return all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))
 
 
 def main(
@@ -82,8 +85,13 @@ def main(
     except (LedgerError, LockHeldError, OSError, RefusedError) as error:
         print(f"{options.command} refused: {error}", file=sys.stderr)
         return 1
-    with suppress(OSError):  # It is written, so failing to say so must not look like a refusal.
+    try:
         _show(result)
+    except OSError:
+        # It is written, so failing to say so must not look like a refusal. Closing the output
+        # drops the unsent text, which Python would otherwise try to send again at exit.
+        with suppress(OSError):
+            sys.stdout.close()
     return 0
 
 
@@ -92,7 +100,7 @@ def _show(*lines: str) -> None:
     # Without any output, `sys.stdout` is None and `print` does nothing.
     encoding = getattr(sys.stdout, "encoding", "utf-8")
     for line in lines:
-        print(line.encode(encoding, "backslashreplace").decode(encoding))
+        print(line.encode(encoding, "backslashreplace").decode(encoding), flush=True)
 
 
 def _admin_lock(path: Path) -> AbstractContextManager[None]:
@@ -115,7 +123,7 @@ def _require_terminal(interactive: Callable[[], bool]) -> None:
 def _confirm(ask: Callable[[str], str]) -> None:
     try:
         answer = ask("Type yes to write this: ")
-    except EOFError:
+    except (EOFError, KeyboardInterrupt):
         answer = ""
     if answer != "yes":
         raise RefusedError("nothing was written, because the answer was not yes")
@@ -138,17 +146,18 @@ def _create(
     if options.mark is None:
         raise _only_shown("mark")
     _require_terminal(interactive)
-    path.parent.mkdir(exist_ok=True)
+    try:
+        path.parent.mkdir(exist_ok=True)
+    except FileExistsError:
+        raise RefusedError(f"{path.parent.resolve()} is not a folder") from None
     with _admin_lock(path), run_lock(path):
         _require_unused(path)
         for leftover in temporary_files(path):
             _show(f"Left from an earlier attempt, and not used: {leftover}")
         _confirm(ask)
-        now = clock.now()
-        if utc_day(now) != today:
+        prepared = temporary_path(path, clock.now())
+        if create_ledger(prepared, clock, Mark(options.mark))[:10] != today:
             raise RefusedError(CHANGED)
-        prepared = temporary_path(path, now)
-        create_ledger(prepared, clock, Mark(options.mark))
         _refuse_existing(companion_paths(prepared))
         _require_unused(path)
         rename(prepared, path)
@@ -175,8 +184,14 @@ def _stop(path: Path, options: argparse.Namespace, clock: UtcClock) -> str:
         raise _only_shown("reason")
     # Nothing is shown first, because nothing may keep the stop from being written.
     require_ledger(path)
-    with _admin_lock(path), open_ledger(path, clock) as ledger, ledger.write() as writer:
-        entry = writer.stop(options.reason)
+    try:
+        with _admin_lock(path), open_ledger(path, clock) as ledger, ledger.write() as writer:
+            entry = writer.stop(options.reason)
+    except ClockBehindError as error:
+        # No call can be reserved now either, but that ends once the clock catches up.
+        raise RefusedError(
+            f"no stop was recorded, because {error}; correct the clock, then run stop again"
+        ) from error
     return f"Stopped, as entry {entry} of {path.resolve()}."
 
 
@@ -212,17 +227,27 @@ def _append(
 
 
 def _describe(path: Path, ledger: Ledger, today: str) -> list[str]:
-    def state(on: Kind, off: Kind) -> str:
-        latest = ledger.latest(on, off)
-        status = "active since" if latest.kind is on else "ended at"
-        return f"{status} {latest.written_at}, because {latest.reason!r}"
-
     return [
         f"Ledger: {path.resolve()} ({ledger.mark})",
         f"UTC date: {today}",
-        f"Stop: {state(Kind.STOP, Kind.RESUME)}",
-        f"Block: {state(Kind.BLOCK, Kind.LIFT)}",
+        *_control_lines("Stop", ledger.active(Kind.STOP)),
+        *_control_lines("Block", ledger.active(Kind.BLOCK)),
     ]
+
+
+def _control_lines(name: str, active: list[Entry]) -> list[str]:
+    """All of them, because one resume or lift ends them all."""
+    return [
+        f"{name}: active since {entry.written_at}, because {entry.reason!r}{_overrun(entry)}"
+        for entry in active
+    ] or [f"{name}: not active"]
+
+
+def _overrun(entry: Entry) -> str:
+    if entry.amount_micro_usd is None or entry.reserved_micro_usd is None:
+        return ""
+    cost, reserved = usd(entry.amount_micro_usd), usd(entry.reserved_micro_usd)
+    return f" (call {entry.call_id!r} cost {cost} with {reserved} reserved)"
 
 
 def _plan_control(
@@ -243,6 +268,10 @@ def _plan_control(
 def _plan_opening_spend(
     path: Path, ledger: Ledger, today: str, options: argparse.Namespace
 ) -> Plan:
+    unrecorded = unrecorded_path(path)
+    if os.path.lexists(unrecorded):
+        # Its calls still count as their reservations, which a repair can lower.
+        raise RefusedError(f"the unrecorded costs in {unrecorded} must be repaired first")
     archived = archived_files(path)
     if archived:
         names = ", ".join(str(file) for file in archived)

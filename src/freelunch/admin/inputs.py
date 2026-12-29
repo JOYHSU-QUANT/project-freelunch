@@ -49,7 +49,11 @@ def parser() -> argparse.ArgumentParser:
     add("create", "Create a ledger, which starts stopped and blocked.").add_argument(
         "--mark", choices=["test"], help="what the ledger is for, which can never change"
     )
-    spending = add("opening-spend", "Record this month's spending that the ledger lacks.")
+    spending = add(
+        "opening-spend",
+        "Record this month's spending that the ledger lacks. A test ledger has no provider, so"
+        " its totals are normally 0.",
+    )
     spending.add_argument(
         "--month-total-usd", type=micro_usd, help="the provider's total for this UTC month"
     )

@@ -83,7 +83,11 @@ for modules, model calls, and errors.
 | Replace and restore names | They refuse if any name with the attempt's timestamp exists before the attempt creates it, list leftover temporary files of earlier attempts and continue, archive the ledger, its SQLite companion files, and its unrecorded-cost file but never a lock file, and read archived unrecorded-cost files for opening spend. |
 | Install check | Immediately before moving the prepared ledger to its final name, require that no SQLite companion file exists at a final name, and refuse the attempt otherwise. The run and admin locks keep every other writer out, so a companion file there can only come from an earlier crash. |
 | Clock in tests | A test that repeats an attempt advances the controlled clock, so each attempt gets new names. |
-| Unreadable | A missing file, table, trigger, first entry, test/live mark, or schema version makes the ledger unreadable and never means zero spending. So does a failed SQLite integrity check, a gap in the entry numbers, or an entry whose months do not add up to its amount. A WAL-mode file and a row that refers to a missing entry are unreadable too. Missing latest entries cannot be detected. |
+| Unreadable | An unreadable ledger never means zero spending. |
+| Missing parts | A missing file, table, trigger, first entry, test/live mark, or schema version makes the ledger unreadable. |
+| Damage | A failed SQLite integrity check, a gap in the entry numbers, a row that refers to a missing entry, or an entry whose months do not add up to its amount makes the ledger unreadable. |
+| WAL file | A file in WAL mode is unreadable. |
+| Undetected loss | Missing latest entries cannot be detected. |
 | Hot journal | A read-only open cannot roll back an interrupted write, so a show reports the ledger as unreadable after an interrupted write and points the human to a write command, which rolls it back. |
 | Time format | Use timezone-aware datetimes and one UTC ISO 8601 text format with microseconds, e.g. `2026-12-24T03:15:00.123456Z`. |
 | Write time | Read each entry's write time inside the transaction and reject a time earlier than the latest entry, with an error of its own. |
@@ -139,6 +143,8 @@ flowchart TD
 | Opening spend | Rule |
 |---|---|
 | Preconditions | Take the run lock again and require an active stop. |
+| Unrecorded costs | Refuse opening spend while the ledger's unrecorded-cost file exists, because its calls count as their reservations until a repair, which can lower them. |
+| Test ledger totals | Enter 0 for both, or a chosen amount to test a limit, because a fake model has no provider. |
 | Archived files | Until `admin` can show their costs, it refuses opening spend while any archived file for the name exists. |
 | Archived costs | Show every archived unrecorded-cost file, grouped by reservation month. |
 | Orphaned companions | Show every archived companion file that has no archived ledger with the same timestamp, such as the `-journal` of an unreadable ledger whose archive was interrupted. |

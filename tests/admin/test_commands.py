@@ -1,6 +1,7 @@
 """Opening spend and the controls: what is shown, confirmed, written, and refused."""
 
 import io
+import os
 import runpy
 import sys
 from pathlib import Path
@@ -9,7 +10,7 @@ import pytest
 
 from freelunch.admin import commands
 from freelunch.admin.commands import main
-from freelunch.ledger import Kind, open_ledger
+from freelunch.ledger import Kind, Mark, create_ledger, ledger_path, open_ledger
 from freelunch.state import run_lock
 from tests.admin.conftest import Human, entries
 from tests.conftest import START, ControlledClock
@@ -37,6 +38,15 @@ def ready(path: Path, human: Human) -> Path:
     """A ledger whose opening spend is recorded, so every command can write to it."""
     assert human.run(*ZERO_SPENDING) == 0
     human.prompts = 0
+    return path
+
+
+@pytest.fixture
+def old_ledger() -> Path:
+    """A ledger from long ago, so the real clock of any computer can write to it."""
+    path = ledger_path("main")
+    path.parent.mkdir()
+    create_ledger(path, ControlledClock("2000-01-01T00:00:00Z"), Mark.TEST)
     return path
 
 
@@ -77,14 +87,35 @@ def test_anything_but_yes_writes_nothing(
     assert ready.read_bytes() == before
 
 
-def test_the_end_of_input_writes_nothing(ready: Path, human: Human) -> None:
-    def end() -> None:
-        raise EOFError
+@pytest.mark.parametrize("end", [EOFError, KeyboardInterrupt])
+def test_the_end_of_input_or_an_interrupt_writes_nothing(
+    ready: Path,
+    human: Human,
+    capsys: pytest.CaptureFixture[str],
+    end: type[BaseException],
+) -> None:
+    def leave() -> None:
+        raise end
 
     before = ready.read_bytes()
-    human.at_prompt = end
+    human.at_prompt = leave
     assert human.run(*CONFIRMED["resume"]) == 1
     assert ready.read_bytes() == before
+    assert "nothing was written" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", CONFIRMED)
+def test_everything_is_shown_before_the_human_is_asked(
+    ready: Path, human: Human, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    capsys.readouterr()
+    seen: list[str] = []
+    human.at_prompt = lambda: seen.append(capsys.readouterr().out)
+    assert human.run(*CONFIRMED[command]) == 0
+    [shown] = seen
+    for text in (str(ready.resolve()), "UTC date: 2026-12-24", "Stop: ", "Block: ", "New "):
+        assert text in shown
+    assert ("0.000000 (total 0.000000)" if command == "opening-spend" else "'checked'") in shown
 
 
 class Terminal:
@@ -110,6 +141,26 @@ def test_only_a_terminal_for_both_input_and_output_counts(
     monkeypatch.setattr(sys, "stdin", Terminal(sys.stdin, reads))
     monkeypatch.setattr(sys, "stdout", Terminal(sys.stdout, writes))
     assert commands.on_terminal() is (reads and writes)
+
+
+@pytest.mark.parametrize("name", ["stdin", "stdout"])
+def test_a_closed_stream_is_not_a_terminal(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setattr(sys, "stdin", Terminal(sys.stdin, True))
+    monkeypatch.setattr(sys, "stdout", Terminal(sys.stdout, True))
+    monkeypatch.setattr(sys, name, None)
+    assert commands.on_terminal() is False
+
+
+def test_a_command_checks_the_real_terminal_unless_told_otherwise(
+    ready: Path,
+    human: Human,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(sys, "stdin", Terminal(sys.stdin, False))
+    assert main(CONFIRMED["resume"], human.clock, ask=human.ask) == 1
+    assert human.prompts == 0
+    assert "interactive terminal" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("command", ["create", *CONFIRMED])
@@ -278,6 +329,33 @@ def test_a_written_stop_is_never_reported_as_refused(
     assert entries(path, clock)[-1].reason == "emergency"
 
 
+def _stop_with_a_closed_pipe() -> None:
+    [reading, writing] = os.pipe()
+    os.close(reading)
+    os.dup2(writing, 1)
+    _run_module()
+
+
+def test_a_written_stop_ends_with_status_0_when_nobody_reads_its_output(
+    old_ledger: Path, clock: ControlledClock
+) -> None:
+    """A real pipe fails only when the text leaves the buffer, which may be at exit."""
+    assert exit_code(start_worker(_stop_with_a_closed_pipe)) == 0
+    assert entries(old_ledger, clock)[-1].reason == "from the command line"
+
+
+def test_a_stop_with_a_late_clock_says_that_it_must_be_repeated(
+    path: Path, clock: ControlledClock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = path.read_bytes()
+    clock.advance(seconds=-1)
+    assert main(STOP, clock) == 1
+    assert path.read_bytes() == before
+    error = capsys.readouterr().err
+    assert "no stop was recorded" in error
+    assert "run stop again" in error
+
+
 def test_output_escapes_what_its_encoding_lacks(
     path: Path, human: Human, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -314,12 +392,27 @@ def test_resume_and_lift_end_only_their_own_control(
     capsys.readouterr()
     human.run("lift", "main")
     output = capsys.readouterr().out
-    assert "Stop: ended at" in output
+    assert "Stop: not active" in output
     assert "Block: active since" in output
     assert human.run(*CONFIRMED["lift"]) == 0
     capsys.readouterr()
     human.run("lift", "main")
-    assert "Block: ended at" in capsys.readouterr().out
+    assert "Block: not active" in capsys.readouterr().out
+
+
+def test_lift_shows_every_block_it_ends(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        writer.reserve("call-1", 100_000)
+        writer.settle("call-1", 250_000)
+        writer.block("pausing tonight")
+    assert human.run("lift", "main") == 1
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("Block:")]
+    assert len(lines) == 3
+    assert lines[0].endswith("because 'new ledger'")
+    assert lines[1].endswith("(call 'call-1' cost 0.250000 with 0.100000 reserved)")
+    assert lines[2].endswith("because 'pausing tonight'")
 
 
 @pytest.mark.parametrize("command", ["resume", "lift"])
@@ -418,6 +511,16 @@ def test_opening_spend_is_refused_while_archived_files_exist(
     assert str(archived) in capsys.readouterr().err
 
 
+def test_opening_spend_is_refused_while_unrecorded_costs_wait_for_repair(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    unrecorded = path.with_name("main.db.unrecorded")
+    unrecorded.touch()
+    assert human.run(*SPENDING) == 1
+    assert human.prompts == 0
+    assert str(unrecorded) in capsys.readouterr().err
+
+
 # After a crash, and as a program
 
 
@@ -448,10 +551,10 @@ def _run_module() -> None:
 
 
 def test_the_module_runs_as_a_program_with_the_real_clock(
-    path: Path, clock: ControlledClock
+    old_ledger: Path, clock: ControlledClock
 ) -> None:
-    before = entries(path, clock)[-1].written_at
+    before = entries(old_ledger, clock)[-1].written_at
     assert exit_code(start_worker(_run_module)) == 0
-    latest = entries(path, clock)[-1]
+    latest = entries(old_ledger, clock)[-1]
     assert latest.reason == "from the command line"
     assert latest.written_at > before

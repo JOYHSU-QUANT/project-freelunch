@@ -190,14 +190,21 @@ class Ledger:
             rows = self._connection.execute(f"{_SELECT} ORDER BY id").fetchall()
         return [_entry(row) for row in rows]
 
-    def latest(self, *kinds: Kind) -> Entry:
-        """The newest entry of these kinds, e.g. the stop or resume that is in effect."""
-        query = f"{_SELECT} WHERE kind IN ({', '.join('?' * len(kinds))}) ORDER BY id DESC LIMIT 1"
+    def active(self, control: Literal[Kind.STOP, Kind.BLOCK]) -> list[Entry]:
+        """Every stop since the last resume, or every block since the last lift, oldest first.
+
+        The control is in effect unless the list is empty.
+        """
+        end = {Kind.STOP: Kind.RESUME, Kind.BLOCK: Kind.LIFT}[control]
+        query = f"{_SELECT} WHERE kind IN (?, ?) ORDER BY id"
         with _errors_as(UnreadableLedgerError):
-            row = self._connection.execute(query, kinds).fetchone()
-        if row is None:  # Every ledger starts stopped and blocked.
-            raise UnreadableLedgerError(f"it has no {' or '.join(kinds)} entry")
-        return _entry(row)
+            rows = self._connection.execute(query, (control, end)).fetchall()
+        if not rows:  # Every ledger starts stopped and blocked, so never read this as cleared.
+            raise UnreadableLedgerError(f"it has no {control} entry")
+        active: list[Entry] = []
+        for entry in map(_entry, rows):
+            active = [*active, entry] if entry.kind is control else []
+        return active
 
     def months(self, entry_id: int) -> dict[str, int]:
         """The micro-USD an entry stores for each month, earliest first."""
@@ -556,9 +563,10 @@ def _uses_wal(path: Path) -> bool:
     return False
 
 
-def create_ledger(path: Path, clock: UtcClock, mark: Mark) -> None:
+def create_ledger(path: Path, clock: UtcClock, mark: Mark) -> str:
     """Create a stopped and blocked ledger at a path that must not exist yet.
 
+    Returns the time of its first entries.
     Only `admin` and tests call this. After a failure the file stays and is unreadable.
     """
     check_new_file_name(path)
@@ -583,6 +591,7 @@ def create_ledger(path: Path, clock: UtcClock, mark: Mark) -> None:
             writer._append(Kind.CREATE)
             writer.stop(NEW_LEDGER)
             writer.block(NEW_LEDGER)
+    return writer.now
 
 
 def _snapshot(connection: sqlite3.Connection) -> bytes:

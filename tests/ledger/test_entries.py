@@ -20,8 +20,10 @@ from freelunch.ledger import (
     UnrecordedLine,
     open_ledger,
 )
+from freelunch.ledger.schema import CURRENT_VERSION, TABLES, TRIGGERS
 from freelunch.ledger.store import OVERRUN
 from tests.conftest import START, ControlledClock
+from tests.ledger.conftest import raw
 
 QUARTER = ["2026-10", "2026-11", "2026-12"]
 LINE = UnrecordedLine("main.db.unrecorded", 3, "a" * 64)
@@ -450,6 +452,7 @@ def test_counted_spending_puts_each_call_in_the_day_of_its_reservation(
     assert ledger.counted_for_opening_spend("2027-01-01") == Spending(4000, 4000)
     assert ledger.counted_for_opening_spend("2027-01-02") == Spending(4000, 0)
     assert ledger.counted_for_opening_spend("2027-02-01") == Spending(0, 0)
+    assert ledger.counted_for_opening_spend("2027-12-31") == Spending(0, 0)
 
 
 def test_counted_spending_has_corrected_costs_in_full_and_no_refund(ledger: Ledger) -> None:
@@ -479,16 +482,34 @@ def test_counted_spending_has_only_opening_spend_besides_calls(
     assert ledger.counted_for_opening_spend("2026-12-25") == Spending(73, 0)
 
 
-def test_the_latest_entry_of_a_kind_is_the_one_in_effect(ledger: Ledger) -> None:
+def test_a_control_is_active_until_a_later_entry_ends_it(ledger: Ledger) -> None:
+    [_, first_stop, first_block] = ledger.entries()
     with ledger.write() as writer:
         writer.opening_spend(0, 0)
-        writer.resume("r")
-        writer.block("b")
-    assert ledger.latest(Kind.STOP, Kind.RESUME).reason == "r"
-    assert ledger.latest(Kind.STOP).kind is Kind.STOP
-    assert ledger.latest(Kind.BLOCK, Kind.LIFT) == ledger.entries()[-1]
+        writer.block("again")
+    assert ledger.active(Kind.STOP) == [first_stop]
+    assert ledger.active(Kind.BLOCK) == [first_block, ledger.entries()[-1]]
+    with ledger.write() as writer:
+        writer.lift("checked")
+    assert ledger.active(Kind.STOP) == [first_stop]
+    assert ledger.active(Kind.BLOCK) == []
+    with ledger.write() as writer:
+        writer.resume("checked")
+        writer.stop("new")
+    assert [entry.reason for entry in ledger.active(Kind.STOP)] == ["new"]
 
 
-def test_a_missing_latest_entry_is_an_error(ledger: Ledger) -> None:
-    with pytest.raises(UnreadableLedgerError, match="no lift or income entry"):
-        ledger.latest(Kind.LIFT, Kind.INCOME)
+def test_a_ledger_without_any_stop_is_not_read_as_running(tmp_path: Path) -> None:
+    only_created = tmp_path / "other.db"
+    with raw(only_created) as connection:
+        for statement in TABLES:
+            connection.execute(statement)
+        connection.execute("INSERT INTO metadata VALUES ('test', ?)", (CURRENT_VERSION,))
+        for statement in TRIGGERS:
+            connection.execute(statement)
+        connection.execute(
+            "INSERT INTO entries (id, kind, written_at) VALUES (1, 'create', ?)", (START,)
+        )
+    with open_ledger(only_created, ControlledClock()) as ledger:
+        with pytest.raises(UnreadableLedgerError, match="no stop entry"):
+            ledger.active(Kind.STOP)

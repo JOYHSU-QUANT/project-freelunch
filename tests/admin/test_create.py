@@ -1,17 +1,22 @@
 """Creating a ledger under a temporary name and moving it to its final name."""
 
 import os
+import sys
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
+from freelunch.admin import commands
 from freelunch.ledger import Kind, Mark, MissingLedgerError, ledger_path, open_ledger
 from freelunch.state import LockHeldError, run_lock
 from tests.admin.conftest import Human, entries
 from tests.conftest import START, ControlledClock
 from tests.worker import CRASH, exit_code, start_worker
+
+if sys.platform == "win32":
+    import _winapi
 
 CREATE = ("create", "main", "--mark", "test")
 TEMPORARY = "main.db.tmp-20261224T031500123456Z"  # At START.
@@ -100,7 +105,76 @@ def test_create_is_refused_if_the_utc_day_changes(human: Human) -> None:
     human.clock.set("2026-12-24T23:59:59.999999Z")
     human.at_prompt = lambda: human.clock.advance(microseconds=1)
     assert human.run(*CREATE) == 1
+    assert _files() == [*LOCKS, "main.db.tmp-20261225T000000000000Z"]
+
+
+def test_create_is_refused_if_the_day_changes_while_it_writes() -> None:
+    class TickingClock(ControlledClock):
+        def now(self) -> datetime:
+            self.advance(microseconds=1)
+            return self.time
+
+    # Read for the date shown, for the file name, and for the entries.
+    assert Human(TickingClock("2026-12-24T23:59:59.999997Z")).run(*CREATE) == 1
+    assert _files() == [*LOCKS, "main.db.tmp-20261224T235959999999Z"]
+
+
+@pytest.mark.parametrize("answer", ["", "y", "Yes", "yes ", "no"])
+def test_create_writes_nothing_without_an_exact_yes(human: Human, answer: str) -> None:
+    human.answer = answer
+    assert human.run(*CREATE) == 1
+    assert human.prompts == 1
     assert _files() == LOCKS
+
+
+def test_create_shows_what_it_makes_before_it_asks(
+    human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen: list[str] = []
+    human.at_prompt = lambda: seen.append(capsys.readouterr().out)
+    assert human.run(*CREATE) == 0
+    [shown] = seen
+    assert str(ledger_path("main").resolve()) in shown
+    assert "Mark: test" in shown
+    assert "UTC date: 2026-12-24" in shown
+
+
+def test_create_is_refused_while_another_admin_command_holds_its_lock(
+    human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    Path("data").mkdir()
+    with commands._admin_lock(ledger_path("main")):
+        assert human.run(*CREATE) == 1
+    assert human.prompts == 0
+    assert "another admin command" in capsys.readouterr().err
+
+
+def test_a_file_in_place_of_the_folder_is_explained(
+    human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    Path("data").touch()
+    assert human.run(*CREATE) == 1
+    assert f"{Path('data').resolve()} is not a folder" in capsys.readouterr().err
+
+
+def _dangling_link(path: Path) -> None:
+    """A link to nothing, which `exists` does not see and a move on Linux would replace."""
+    target = Path("gone")
+    target.mkdir()
+    if sys.platform == "win32":
+        _winapi.CreateJunction(str(target), str(path))  # A symlink would need extra rights.
+    else:
+        path.symlink_to(target)
+    target.rmdir()
+
+
+def test_create_refuses_a_name_taken_by_a_link_to_nothing(human: Human) -> None:
+    Path("data").mkdir()
+    link = ledger_path("main")
+    _dangling_link(link)
+    assert not link.exists()
+    assert human.run(*CREATE) == 1
+    assert human.prompts == 0
 
 
 def test_a_companion_of_the_prepared_ledger_refuses_the_install(clock: ControlledClock) -> None:
@@ -184,9 +258,12 @@ def test_create_is_refused_while_a_run_is_active(
     assert "a run is active" in capsys.readouterr().err
 
 
-def test_create_keeps_other_admin_commands_and_runs_out_while_it_asks(human: Human) -> None:
+def test_create_keeps_other_admin_commands_and_runs_out_while_it_asks(
+    human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
     def try_others() -> None:
         assert Human(human.clock).run(*CREATE) == 1
+        assert "another admin command" in capsys.readouterr().err
         with pytest.raises(LockHeldError), run_lock(ledger_path("main")):
             pass
         assert _files() == LOCKS
