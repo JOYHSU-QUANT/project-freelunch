@@ -13,6 +13,7 @@ from freelunch.ledger import (
     save_unrecorded_cost,
 )
 from tests.conftest import START
+from tests.ledger.conftest import dangling_link
 
 COST = UnrecordedCost("a", 12, START, "no usable cost: None")
 TEXT = (
@@ -31,6 +32,11 @@ def test_only_a_missing_file_means_no_unrecorded_costs(tmp_path: Path) -> None:
         has_unrecorded_costs(ledger, look=fail)
     save_unrecorded_cost(ledger, COST)
     assert has_unrecorded_costs(ledger)
+
+
+def test_a_link_to_nothing_counts_as_an_unrecorded_cost(tmp_path: Path) -> None:
+    dangling_link(tmp_path / "main.db.unrecorded")
+    assert has_unrecorded_costs(tmp_path / "main.db")
 
 
 def test_a_line_holds_the_checksum_and_the_call(tmp_path: Path) -> None:

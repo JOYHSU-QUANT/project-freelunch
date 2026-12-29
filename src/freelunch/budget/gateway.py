@@ -168,7 +168,7 @@ class Gateway:
         with ledger:
             try:
                 with ledger.write() as writer:
-                    writer.check_time()
+                    writer.check_ready()
                     rejected = self._rejection(ledger, writer.now[:10], reserved)
                     if rejected is None:
                         writer.reserve(call_id, reserved)
@@ -176,10 +176,11 @@ class Gateway:
                 return _ledger_rejection(error)
             if rejected:
                 return rejected
-            call = _outcome(call_id, self._send(checked), reserved)
-            failure = self._settle(
-                ledger, UnrecordedCost(call_id, call.cost_micro_usd, writer.now, call.note)
-            )
+            result = self._send(checked)
+            [cost, note] = _cost(result, reserved)
+            failure = self._settle(ledger, UnrecordedCost(call_id, cost, writer.now, note))
+        # Only now, so nothing odd in the answer or error can prevent the settlement.
+        call = _outcome(call_id, result, cost, note)
         return SettlementFailed(call, failure) if failure else call
 
     def _rejection(self, ledger: Ledger, today: str, reserved: int) -> Rejected | None:
@@ -251,7 +252,9 @@ def _checked(request: CallRequest) -> ModelRequest | Rejected:
     """
     [models, prompt, tokens] = request.models, request.prompt, request.max_output_tokens
     if type(tokens) is not int or tokens < 1:
-        return Rejected(Reason.INVALID_REQUEST, "the maximum output tokens must be at least 1")
+        return Rejected(
+            Reason.INVALID_REQUEST, "the maximum output tokens must be a whole number above zero"
+        )
     if type(models) is not tuple or not models or any(type(model) is not str for model in models):
         return Rejected(Reason.INVALID_REQUEST, "the models must be a tuple of at least one name")
     if type(prompt) is not str or _is_broken(prompt):
@@ -270,9 +273,9 @@ def _is_broken(text: str) -> bool:
     return False
 
 
-def _outcome(call_id: str, result: Reply | Exception, reserved: int) -> Answered | Failed:
-    """What to settle a sent call at, and what to tell the caller."""
-    [cost, note] = _cost(result, reserved)
+def _outcome(
+    call_id: str, result: Reply | Exception, cost: int, note: str | None
+) -> Answered | Failed:
     if isinstance(result, Exception):
         return Failed(call_id, cost, note, _described(result))
     return Answered(
@@ -287,8 +290,11 @@ def _outcome(call_id: str, result: Reply | Exception, reserved: int) -> Answered
 
 
 def _described(error: BaseException) -> str:
-    """The error with its type, because some errors have no message."""
-    return f"{type(error).__name__}: {error}"
+    """The error with its type, because some errors have no message or fail to give it."""
+    try:
+        return f"{type(error).__name__}: {error}"
+    except Exception:  # noqa: BLE001 - this must never replace the error or hide a cost
+        return type(error).__name__
 
 
 def _cost(result: Reply | Exception, reserved: int) -> tuple[int, str | None]:

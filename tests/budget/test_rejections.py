@@ -127,6 +127,27 @@ def test_a_request_that_may_never_run_is_rejected(
     assert entries(path, clock) == before
 
 
+def test_each_value_of_a_request_is_read_only_once(
+    path: Path, clock: ControlledClock, model: FakeModel, gateway: Gateway
+) -> None:
+    later = {"models": ("other/model",), "prompt": "x" * 1000, "max_output_tokens": 1000}
+    seen = set()
+
+    class ChangingRequest(CallRequest):
+        def __getattribute__(self, name: str) -> object:
+            if name in seen:
+                return later[name]
+            if name in later:
+                seen.add(name)
+            return super().__getattribute__(name)
+
+    request = ChangingRequest(REQUEST.models, REQUEST.prompt, REQUEST.max_output_tokens)
+    assert isinstance(gateway.call(request), Answered)
+    [sent] = model.requests
+    assert (sent.models, sent.prompt, sent.max_output_tokens) == (("fake/small",), "", 180)
+    assert entries(path, clock)[-2].amount_micro_usd == RESERVED
+
+
 def test_a_call_exactly_at_every_limit_is_allowed(
     new_path: Path, clock: ControlledClock, model: FakeModel
 ) -> None:
@@ -249,7 +270,9 @@ def test_a_reservation_that_cannot_be_written_rejects_the_call(
 ) -> None:
     path.chmod(0o444)
     try:
-        assert_rejected(gateway, Reason.LEDGER_WRITE_FAILED)
+        # A request over its own limit must not hide the reason that ends the run.
+        for request_ in (REQUEST, ONE_OVER):
+            assert_rejected(gateway, Reason.LEDGER_WRITE_FAILED, request_)
     finally:
         path.chmod(0o644)  # Windows cannot delete a read-only file.
     assert model.requests == []
@@ -312,7 +335,7 @@ def test_the_check_and_the_reservation_share_one_transaction(path: Path) -> None
 def test_the_first_reason_in_the_documented_order_is_given(
     new_path: Path, clock: ControlledClock
 ) -> None:
-    """Every cause is present at first, and each step removes the one just given."""
+    """Each step removes the cause just given and keeps every later one."""
     missing = new_path.with_name("missing.db")
     unapproved = CallRequest(("other/model",), "", 1)
     model = FakeModel()
@@ -335,6 +358,11 @@ def test_the_first_reason_in_the_documented_order_is_given(
         assert_rejected(gateway, Reason.LEDGER_BUSY, ONE_OVER)
     assert_rejected(gateway, Reason.CLOCK_BEHIND, ONE_OVER)
     clock.advance(seconds=1)
+    new_path.chmod(0o444)
+    try:
+        assert_rejected(gateway, Reason.LEDGER_WRITE_FAILED, ONE_OVER)
+    finally:
+        new_path.chmod(0o644)
     assert_rejected(gateway, Reason.UNRECORDED_COST, ONE_OVER)
     unrecorded_path(new_path).unlink()
     assert_rejected(gateway, Reason.STOPPED, ONE_OVER)

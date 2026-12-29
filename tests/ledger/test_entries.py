@@ -433,14 +433,16 @@ def test_entries_and_their_time_can_be_read_inside_the_transaction(
         assert ledger.counted_for_opening_spend("2026-12-24") == Spending(5, 5)
 
 
-def test_the_time_can_be_checked_before_adding_anything(
+def test_a_late_clock_is_refused_before_adding_anything(
     ledger: Ledger, clock: ControlledClock
 ) -> None:
+    before = ledger.entries()
     with ledger.write() as writer:
-        writer.check_time()
+        writer.check_ready()
+    assert ledger.entries() == before
     clock.advance(seconds=-1)
     with pytest.raises(ClockBehindError), ledger.write() as writer:
-        writer.check_time()
+        writer.check_ready()
 
 
 def test_counted_spending_puts_each_call_in_the_day_of_its_reservation(

@@ -164,6 +164,33 @@ def test_a_cost_above_the_reservation_is_recorded_in_full_and_blocks(
     assert_rejected(gateway, Reason.BLOCKED)
 
 
+def test_an_error_that_cannot_be_shown_still_settles_and_blocks(
+    path: Path, clock: ControlledClock
+) -> None:
+    class UnprintableError(ModelError):
+        def __str__(self) -> str:
+            raise RuntimeError("no message")
+
+    gateway = Gateway(path, clock, FakeModel([UnprintableError("x", Decimal("0.002"))]))
+    outcome = gateway.call(REQUEST)
+    assert isinstance(outcome, Failed)
+    assert (outcome.cost_micro_usd, outcome.detail) == (2000, "UnprintableError")
+    assert_rejected(gateway, Reason.BLOCKED)
+
+
+def test_a_reply_of_the_wrong_type_is_settled_before_the_error(
+    path: Path, clock: ControlledClock
+) -> None:
+    class BrokenModel(FakeModel):
+        def send(self, request: ModelRequest) -> Reply:
+            return None  # type: ignore[return-value]
+
+    with pytest.raises(AttributeError):
+        Gateway(path, clock, BrokenModel()).call(REQUEST)
+    settlement = entries(path, clock)[-1]
+    assert (settlement.kind, settlement.amount_micro_usd) == (Kind.SETTLEMENT, RESERVED)
+
+
 def test_a_call_counts_in_the_day_and_month_of_its_reservation(
     path: Path, clock: ControlledClock
 ) -> None:

@@ -310,13 +310,15 @@ class Writer:
         """The time every entry of this transaction gets."""
         return self._now
 
-    def check_time(self) -> None:
-        """Refuse a clock behind the latest entry, before reading totals for its day and month.
+    def check_ready(self) -> None:
+        """Refuse a clock behind the latest entry, or a read-only file, before any entry is added.
 
-        Adding an entry checks this as well.
+        Adding an entry fails for both as well, but only after the caller has read the totals.
         """
         with _errors_as(LedgerWriteError):
             self._latest_id()
+            # Changes nothing, but SQLite refuses it on a file that `BEGIN IMMEDIATE` accepts.
+            self._connection.execute("DELETE FROM entries WHERE 0")
 
     @_whole_entry
     def opening_spend(self, month_micro_usd: int, day_micro_usd: int) -> int:

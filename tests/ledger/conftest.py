@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -12,6 +13,9 @@ import pytest
 from freelunch.ledger import Entry, Ledger, Mark, create_ledger, ledger_path, open_ledger
 from tests.conftest import ControlledClock
 from tests.worker import CRASH
+
+if sys.platform == "win32":
+    import _winapi
 
 
 @contextmanager
@@ -46,6 +50,17 @@ def create_main(clock: ControlledClock) -> Path:
     path.parent.mkdir()
     create_ledger(path, clock, Mark.TEST)
     return path
+
+
+def dangling_link(path: Path) -> None:
+    """A link to nothing, which `exists` does not see and a move on Linux would replace."""
+    target = Path("gone")
+    target.mkdir()
+    if sys.platform == "win32":
+        _winapi.CreateJunction(str(target), str(path))  # A symlink would need extra rights.
+    else:
+        path.symlink_to(target)
+    target.rmdir()
 
 
 def insert_entry(connection: sqlite3.Connection, **fields: Any) -> int:

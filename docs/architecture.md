@@ -173,18 +173,20 @@ Refuse when money or permissions are uncertain.
 ### Rejection reasons
 
 `budget` checks them in this order and returns the first that applies. Only `call_limit` lets the
-run continue, so whatever would also reject the cheapest possible call comes before it.
+run continue, so whatever would also reject the cheapest possible call comes before it. A read or
+write that fails later, such as on a full disk, still gives `unreadable_ledger` or
+`ledger_write_failed`.
 
 | Reason | When |
 |---|---|
 | `step_limit`, `time_limit` | The run has reached its step or time limit, or the call's timeout does not fit. |
-| `invalid_request` | The models are not a tuple of names, the prompt is not valid text, or the maximum output tokens are not a whole number above zero. |
+| `invalid_request` | The models are not a tuple of at least one name, the prompt is not valid text, or the maximum output tokens are not a whole number above zero. |
 | `unapproved_model` | A model that may answer is not in the approved list, which also holds every known price. |
-| `unreadable_ledger` | The ledger is missing, damaged, or cannot be read, or its unrecorded-cost file cannot be checked. |
+| `unreadable_ledger` | The ledger is missing, damaged, or cannot be read. |
 | `mark_mismatch` | A fake model has a live ledger, or a real provider has a test ledger. |
 | `ledger_busy` | Another connection kept the ledger locked for longer than the bounded wait. |
 | `clock_behind` | The clock is behind the ledger's latest entry. |
-| `ledger_write_failed` | The reservation could not be written for another reason. |
+| `ledger_write_failed` | The ledger is read-only, or the reservation could not be written for another reason. |
 | `unrecorded_cost` | An earlier settlement failed, or an unrecorded-cost file exists. |
 | `stopped` | A stop is active. |
 | `blocked` | A block is active. |
