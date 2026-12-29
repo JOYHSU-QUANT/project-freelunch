@@ -12,16 +12,26 @@ from freelunch.ledger.errors import (
     RejectedEntryError,
     UnreadableLedgerError,
 )
-from freelunch.ledger.paths import ledger_path
+from freelunch.ledger.paths import (
+    archived_files,
+    companion_paths,
+    ledger_path,
+    temporary_files,
+    temporary_path,
+    unrecorded_path,
+)
 from freelunch.ledger.schema import Kind, Mark
 from freelunch.ledger.store import (
     Entry,
     Ledger,
+    Spending,
     UnrecordedLine,
     Writer,
     create_ledger,
     open_ledger,
     open_ledger_for_model,
+    require_ledger,
+    utc_day,
 )
 
 __all__ = [
@@ -38,11 +48,19 @@ __all__ = [
     "MarkMismatchError",
     "MissingLedgerError",
     "RejectedEntryError",
+    "Spending",
     "UnreadableLedgerError",
     "UnrecordedLine",
     "Writer",
+    "archived_files",
+    "companion_paths",
     "create_ledger",
     "ledger_path",
     "open_ledger",
     "open_ledger_for_model",
+    "require_ledger",
+    "temporary_files",
+    "temporary_path",
+    "unrecorded_path",
+    "utc_day",
 ]

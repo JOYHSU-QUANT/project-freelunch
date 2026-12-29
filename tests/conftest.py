@@ -1,4 +1,4 @@
-"""Guards for the whole test session, and a private working directory for each test."""
+"""Guards for the whole test session, and a private working directory and clock for each test."""
 
 import ipaddress
 import os
@@ -7,12 +7,30 @@ import socket
 import subprocess
 import sys
 from collections.abc import Iterator
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 _LOOPBACK_NAMES = {"localhost"}
+START = "2026-12-24T03:15:00.123456Z"
+
+
+class ControlledClock:
+    """A clock that moves only when a test moves it."""
+
+    def __init__(self, text: str = START) -> None:
+        self.time = datetime.fromisoformat(text)
+
+    def now(self) -> datetime:
+        return self.time
+
+    def set(self, text: str) -> None:
+        self.time = datetime.fromisoformat(text)
+
+    def advance(self, **delta: float) -> None:
+        self.time += timedelta(**delta)
 
 
 class NetworkBlockedError(RuntimeError):
@@ -182,3 +200,8 @@ def _every_worker_is_checked() -> Iterator[None]:
 
     yield
     fail_for_unchecked_workers()
+
+
+@pytest.fixture
+def clock() -> ControlledClock:
+    return ControlledClock()

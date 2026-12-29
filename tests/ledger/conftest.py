@@ -1,33 +1,17 @@
-"""A controlled clock, a test ledger, and raw SQL access that bypasses the ledger module."""
+"""A test ledger, and raw SQL access that bypasses the ledger module."""
 
+import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from freelunch.ledger import Ledger, Mark, create_ledger, open_ledger
-
-START = "2026-12-24T03:15:00.123456Z"
-
-
-class ControlledClock:
-    """A clock that moves only when a test moves it."""
-
-    def __init__(self, text: str = START) -> None:
-        self.time = datetime.fromisoformat(text)
-
-    def now(self) -> datetime:
-        return self.time
-
-    def set(self, text: str) -> None:
-        self.time = datetime.fromisoformat(text)
-
-    def advance(self, **delta: float) -> None:
-        self.time += timedelta(**delta)
+from tests.conftest import ControlledClock
+from tests.worker import CRASH
 
 
 @contextmanager
@@ -41,6 +25,16 @@ def raw(path: Path) -> Iterator[sqlite3.Connection]:
         connection.close()
 
 
+def crash_during_a_write(path: str, now: str) -> None:
+    """End this worker with unfinished changes in the ledger, and a journal to undo them."""
+    with open_ledger(Path(path), ControlledClock(now)) as ledger, ledger.write() as writer:
+        # A cache this small makes SQLite write unfinished changes into the ledger itself.
+        ledger._connection.execute("PRAGMA cache_size = 1")
+        for _ in range(100):
+            writer.stop("x" * 1000)
+        os._exit(CRASH)
+
+
 def insert_entry(connection: sqlite3.Connection, **fields: Any) -> int:
     """Insert one entry with plain SQL, numbered and timed as the next one unless given."""
     [next_id, latest] = connection.execute(
@@ -51,11 +45,6 @@ def insert_entry(connection: sqlite3.Connection, **fields: Any) -> int:
         f"INSERT INTO entries ({', '.join(fields)}) VALUES (:{', :'.join(fields)})", fields
     )
     return int(fields["id"])
-
-
-@pytest.fixture
-def clock() -> ControlledClock:
-    return ControlledClock()
 
 
 @pytest.fixture

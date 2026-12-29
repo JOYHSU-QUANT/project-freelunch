@@ -25,7 +25,7 @@ from freelunch.ledger.errors import (
     UnreadableLedgerError,
 )
 from freelunch.ledger.money import check_micro_usd, split
-from freelunch.ledger.paths import check_file_name
+from freelunch.ledger.paths import check_file_name, check_new_file_name, companion_paths
 from freelunch.ledger.schema import (
     COUNTED_KINDS,
     CURRENT_VERSION,
@@ -51,7 +51,29 @@ _DAMAGE_CHECKS = (  # Queries that return a row only for a damaged ledger.
         "it has an entry whose months do not add up to its amount",
     ),
 )
-_COMPANIONS = ("-journal", "-wal", "-shm")  # What SQLite may leave beside a ledger.
+_SPENDING = """
+WITH costs (day, month_micro_usd, day_micro_usd) AS (
+    SELECT substr(written_at, 1, 10), amount_micro_usd, daily_micro_usd
+    FROM entries WHERE kind = 'opening_spend'
+    UNION ALL
+    SELECT day, cost, cost FROM (
+        SELECT substr(reservation.written_at, 1, 10) AS day, coalesce(
+            settlement.amount_micro_usd + coalesce(corrected.difference, 0),
+            reservation.amount_micro_usd
+        ) AS cost
+        FROM entries AS reservation LEFT JOIN entries AS settlement
+            ON settlement.kind = 'settlement' AND settlement.call_id = reservation.call_id
+        LEFT JOIN (
+            SELECT original_id, sum(amount_micro_usd) AS difference
+            FROM entries WHERE kind = 'correction' GROUP BY original_id
+        ) AS corrected ON corrected.original_id = settlement.id
+        WHERE reservation.kind = 'reservation'
+    )
+)
+SELECT
+    coalesce(sum(month_micro_usd) FILTER (WHERE substr(day, 1, 7) = substr(:today, 1, 7)), 0),
+    coalesce(sum(day_micro_usd) FILTER (WHERE day = :today), 0)
+FROM costs"""
 
 
 @dataclass(frozen=True)
@@ -75,7 +97,15 @@ class Entry:
 
 _COLUMNS = [field.name for field in dataclasses.fields(Entry)]
 _INSERT = f"INSERT INTO entries ({', '.join(_COLUMNS)}) VALUES (:{', :'.join(_COLUMNS)})"
-_SELECT = f"SELECT {', '.join(_COLUMNS)} FROM entries ORDER BY id"
+_SELECT = f"SELECT {', '.join(_COLUMNS)} FROM entries"
+
+
+@dataclass(frozen=True)
+class Spending:
+    """Spending in one UTC month and in one of its days."""
+
+    month_micro_usd: int
+    day_micro_usd: int
 
 
 @dataclass(frozen=True)
@@ -94,11 +124,23 @@ def utc_text(now: datetime) -> str:
     return now.replace(tzinfo=None).isoformat(timespec="microseconds") + "Z"
 
 
+def utc_day(now: datetime) -> str:
+    """The UTC day limits and opening spend count in, as `YYYY-MM-DD`."""
+    return utc_text(now)[:10]
+
+
+def _entry(row: tuple[Any, ...]) -> Entry:
+    [entry_id, kind, *rest] = row
+    return Entry(entry_id, Kind(kind), *rest)
+
+
 @contextmanager
 def _errors_as(otherwise: type[LedgerError]) -> Iterator[None]:
     """Turn SQLite errors into ledger errors: a busy file, a broken rule, or `otherwise`."""
     try:
         yield
+    except sqlite3.ProgrammingError:
+        raise  # A mistake in the calling code, such as using a closed ledger.
     except sqlite3.Error as error:
         code = getattr(error, "sqlite_errorcode", 0)
         # Extended codes keep the primary code in the low byte.
@@ -145,8 +187,24 @@ class Ledger:
     def entries(self) -> list[Entry]:
         """Every entry, oldest first."""
         with _errors_as(UnreadableLedgerError):
-            rows = self._connection.execute(_SELECT).fetchall()
-        return [Entry(id, Kind(kind), *rest) for id, kind, *rest in rows]
+            rows = self._connection.execute(f"{_SELECT} ORDER BY id").fetchall()
+        return [_entry(row) for row in rows]
+
+    def active(self, control: Literal[Kind.STOP, Kind.BLOCK]) -> list[Entry]:
+        """Every stop since the last resume, or every block since the last lift, oldest first.
+
+        The control is in effect unless the list is empty.
+        """
+        end = {Kind.STOP: Kind.RESUME, Kind.BLOCK: Kind.LIFT}[control]
+        query = f"{_SELECT} WHERE kind IN (?, ?) ORDER BY id"
+        with _errors_as(UnreadableLedgerError):
+            rows = self._connection.execute(query, (control, end)).fetchall()
+        if not rows:  # Every ledger starts stopped and blocked, so never read this as cleared.
+            raise UnreadableLedgerError(f"it has no {control} entry")
+        active: list[Entry] = []
+        for entry in map(_entry, rows):
+            active = [*active, entry] if entry.kind is control else []
+        return active
 
     def months(self, entry_id: int) -> dict[str, int]:
         """The micro-USD an entry stores for each month, earliest first."""
@@ -159,9 +217,22 @@ class Ledger:
                 )
             )
 
+    def counted_for_opening_spend(self, today: str) -> Spending:
+        """What new opening spend must leave out, for the UTC day `today` and its month.
+
+        It holds earlier opening spend, open reservations, and what settled calls cost after
+        correction. Never check a limit with it, because a lowered cost restores no allowance.
+        """
+        with _errors_as(UnreadableLedgerError):
+            return Spending(*self._connection.execute(_SPENDING, {"today": today}).fetchone())
+
     @contextmanager
     def write(self) -> Iterator["Writer"]:
-        """One transaction: every entry appended in the `with` block is kept, or none is."""
+        """One transaction: every entry appended in the `with` block is kept, or none is.
+
+        Anything read from this ledger inside the block sees those entries and stays true until
+        the block ends, so check a condition and append what depends on it in the same block.
+        """
         with _errors_as(LedgerWriteError):
             self._connection.execute("BEGIN IMMEDIATE")
         try:
@@ -214,6 +285,11 @@ class Writer:
         self._now = now
         self._ended = False
         self._failure: BaseException | None = None
+
+    @property
+    def now(self) -> str:
+        """The time every entry of this transaction gets."""
+        return self._now
 
     @_whole_entry
     def opening_spend(self, month_micro_usd: int, day_micro_usd: int) -> int:
@@ -487,17 +563,18 @@ def _uses_wal(path: Path) -> bool:
     return False
 
 
-def create_ledger(path: Path, clock: UtcClock, mark: Mark) -> None:
+def create_ledger(path: Path, clock: UtcClock, mark: Mark) -> str:
     """Create a stopped and blocked ledger at a path that must not exist yet.
 
+    Returns the time of its first entries.
     Only `admin` and tests call this. After a failure the file stays and is unreadable.
     """
-    check_file_name(path)
-    for companion in [path.with_name(path.name + suffix) for suffix in _COMPANIONS]:
-        # SQLite would delete a journal it finds beside an empty file.
-        if companion.exists():
-            raise LedgerExistsError(f"{companion.resolve()} is left from another ledger")
+    check_new_file_name(path)
     try:
+        for companion in companion_paths(path):
+            # SQLite would delete a journal it finds beside an empty file.
+            if companion.exists():
+                raise LedgerExistsError(f"{companion.resolve()} is left from another ledger")
         path.open("xb").close()
     except FileExistsError:
         raise LedgerExistsError(f"{path.resolve()} already exists") from None
@@ -514,6 +591,7 @@ def create_ledger(path: Path, clock: UtcClock, mark: Mark) -> None:
             writer._append(Kind.CREATE)
             writer.stop(NEW_LEDGER)
             writer.block(NEW_LEDGER)
+    return writer.now
 
 
 def _snapshot(connection: sqlite3.Connection) -> bytes:
@@ -551,6 +629,17 @@ def _verified_mark(connection: sqlite3.Connection) -> Mark:
     return Mark(mark)
 
 
+def require_ledger(path: Path) -> None:
+    """Refuse a path without a ledger, before anything is created beside it."""
+    check_file_name(path)
+    try:
+        found = path.is_file()
+    except OSError as error:  # Not being allowed to look does not make the ledger missing.
+        raise UnreadableLedgerError(f"cannot read {path.resolve()}: {error.strerror}") from error
+    if not found:
+        raise MissingLedgerError(f"there is no ledger at {path.resolve()}")
+
+
 def open_ledger(
     path: Path,
     clock: UtcClock,
@@ -560,9 +649,7 @@ def open_ledger(
     connection_type: type[sqlite3.Connection] = sqlite3.Connection,
 ) -> Ledger:
     """Open an existing ledger of either mark. A run uses `open_ledger_for_model` instead."""
-    check_file_name(path)
-    if not path.is_file():
-        raise MissingLedgerError(f"there is no ledger at {path.resolve()}")
+    require_ledger(path)
     # Checked before the real connection, which could create files beside a WAL file.
     if _uses_wal(path):
         raise UnreadableLedgerError(f"{path.resolve()} uses WAL instead of a rollback journal")

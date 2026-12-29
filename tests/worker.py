@@ -17,6 +17,7 @@ import pytest
 from tests.conftest import install_network_guard
 
 CONTEXT = multiprocessing.get_context("spawn")
+CRASH = 70  # For `os._exit` in a crash test. `exit_code` gives 0 and 1 another meaning.
 
 # Every worker whose exit code no test has read yet, with its arguments. On Linux a lock,
 # event, or barrier is removed with the parent's last reference, and a child still starting

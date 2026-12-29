@@ -1,0 +1,78 @@
+"""Amounts, reasons, and options as a human types them."""
+
+import argparse
+
+import pytest
+
+from freelunch.admin.inputs import micro_usd, parser, reason, usd
+
+
+@pytest.mark.parametrize(
+    ("text", "amount"),
+    [
+        ("0", 0),
+        ("0.000001", 1),
+        ("12.34", 12_340_000),
+        ("007.5", 7_500_000),
+        ("0.123456", 123_456),
+        ("999999.999999", 999_999_999_999),
+        ("1000000", 1_000_000_000_000),
+        ("1000000.000000", 1_000_000_000_000),
+    ],
+)
+def test_an_amount_is_converted_exactly(text: str, amount: int) -> None:
+    assert micro_usd(text) == amount
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", " 1", "1 ", "1\n", "+1", "-1", ".5", "1.", "1.0000001", "1,000", "1e3", "NaN", "$1", "１"],
+)
+def test_text_outside_the_pattern_is_not_an_amount(text: str) -> None:
+    with pytest.raises(argparse.ArgumentTypeError, match="is not an amount"):
+        micro_usd(text)
+
+
+@pytest.mark.parametrize("text", ["1000000.000001", "1000001", "9" * 5000])
+def test_an_amount_above_the_maximum_is_refused(text: str) -> None:
+    with pytest.raises(argparse.ArgumentTypeError, match="above the maximum"):
+        micro_usd(text)
+
+
+@pytest.mark.parametrize(
+    ("amount", "text"),
+    [(0, "0.000000"), (1, "0.000001"), (12_340_000, "12.340000"), (-1_500_000, "-1.500000")],
+)
+def test_amounts_are_shown_with_every_micro_usd(amount: int, text: str) -> None:
+    assert usd(amount) == text
+
+
+@pytest.mark.parametrize("text", ["", "  ", "\t\n", "\u3000"])
+def test_a_blank_reason_is_refused(text: str) -> None:
+    with pytest.raises(argparse.ArgumentTypeError, match="blank"):
+        reason(text)
+
+
+def test_a_reason_keeps_its_text_and_escapes_what_cannot_be_stored() -> None:
+    assert reason("太貴了") == "太貴了"
+    assert reason("bad" + chr(0xDCFF)) == "bad\\udcff"
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        [],
+        ["stop"],
+        ["unknown", "main"],
+        ["create", "main", "--mark", "live"],
+        ["stop", "main", "--rea", "an abbreviated option"],
+        ["opening-spend", "main", "--month-total-usd", "-1", "--day-total-usd", "0"],
+    ],
+)
+def test_an_invalid_command_line_is_refused(
+    arguments: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as error:
+        parser().parse_args(arguments)
+    assert error.value.code == 2
+    assert "usage:" in capsys.readouterr().err
