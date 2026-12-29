@@ -113,12 +113,18 @@ def test_an_unusable_cost_settles_at_the_reservation_and_keeps_the_answer(
     assert settlement.reason == outcome.note
 
 
-def test_a_reported_number_too_long_to_show_still_settles(
-    path: Path, clock: ControlledClock
+class Unshowable:
+    def __repr__(self) -> str:
+        raise RuntimeError("no text")
+
+
+@pytest.mark.parametrize("cost", [-(10**5000), Unshowable()], ids=["long-number", "broken-value"])
+def test_a_reported_cost_that_cannot_be_shown_still_settles(
+    path: Path, clock: ControlledClock, cost: object
 ) -> None:
-    outcome = Gateway(path, clock, FakeModel([_reply(-(10**5000))])).call(REQUEST)
+    outcome = Gateway(path, clock, FakeModel([_reply(cost)])).call(REQUEST)
     assert isinstance(outcome, Answered)
-    assert outcome.note == "no usable cost: a number too long to show"
+    assert outcome.note == "no usable cost: a value that cannot be shown"
     assert entries(path, clock)[-1].amount_micro_usd == RESERVED
 
 

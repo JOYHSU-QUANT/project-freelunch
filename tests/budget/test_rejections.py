@@ -335,7 +335,10 @@ def test_the_check_and_the_reservation_share_one_transaction(path: Path) -> None
 def test_the_first_reason_in_the_documented_order_is_given(
     new_path: Path, clock: ControlledClock
 ) -> None:
-    """Each step removes the cause just given and keeps every later one."""
+    """Each step removes the cause just given and keeps every later one.
+
+    Only the read-only file starts late, because a busy ledger needs a real write lock.
+    """
     missing = new_path.with_name("missing.db")
     unapproved = CallRequest(("other/model",), "", 1)
     model = FakeModel()
@@ -356,10 +359,10 @@ def test_the_first_reason_in_the_documented_order_is_given(
         other.execute("BEGIN IMMEDIATE")
         assert_rejected(Gateway(new_path, clock, RealModel()), Reason.MARK_MISMATCH, ONE_OVER)
         assert_rejected(gateway, Reason.LEDGER_BUSY, ONE_OVER)
-    assert_rejected(gateway, Reason.CLOCK_BEHIND, ONE_OVER)
-    clock.advance(seconds=1)
     new_path.chmod(0o444)
     try:
+        assert_rejected(gateway, Reason.CLOCK_BEHIND, ONE_OVER)
+        clock.advance(seconds=1)
         assert_rejected(gateway, Reason.LEDGER_WRITE_FAILED, ONE_OVER)
     finally:
         new_path.chmod(0o644)

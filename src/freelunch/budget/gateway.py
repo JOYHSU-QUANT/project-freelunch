@@ -30,7 +30,7 @@ from freelunch.ledger import (
     open_ledger_for_model,
     save_unrecorded_cost,
 )
-from freelunch.llm import ModelClient, ModelError, ModelRequest, NotSentError, Reply
+from freelunch.llm import ModelClient, ModelRequest, NotSentError, Reply
 
 
 class Reason(StrEnum):
@@ -301,13 +301,13 @@ def _cost(result: Reply | Exception, reserved: int) -> tuple[int, str | None]:
     """What to settle a sent request at, and why if that is not the reported cost."""
     if isinstance(result, NotSentError):
         return 0, "the request was never sent"
-    reported = result.cost_usd if isinstance(result, Reply | ModelError) else None
+    reported = getattr(result, "cost_usd", None)  # Most errors have none.
     cost = reported_cost(reported)
     if cost is None:
         failure = "" if isinstance(result, Reply) else f" after {type(result).__name__}"
         try:
             shown = f"{reported!r:.100}"
-        except ValueError:  # Python refuses to write out an integer this long.
-            shown = "a number too long to show"
+        except Exception:  # noqa: BLE001 - e.g. an integer too long to write out
+            shown = "a value that cannot be shown"
         return reserved, f"no usable cost{failure}: {shown}"
     return cost, None
