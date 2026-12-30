@@ -166,7 +166,7 @@ flowchart TD
 | Refused sources | Refuse an unreadable source, which includes another schema version, and a source with another mark. |
 | Old ledger | It is the ledger at the final name or, without one, the latest archived ledger. |
 | Restore confirmation | Show the creation time, latest entry time, and entry count of the source and the old ledger. |
-| Restore warning | Warn of each of these that differs, that no readable old ledger exists to compare with, or that another readable copy has a later entry. |
+| Restore warning | Warn of each of these that differs, that no readable old ledger exists to compare with, or that another readable copy has a later entry, which keeps more history. |
 | Left out | List every money entry that a readable old ledger has and the restored one will lack, with its corrections, and the lost model calls as one total per month. |
 | Old controls | Show the active stops and blocks of a readable old ledger, also when it is already archived. |
 | Restored entries | Append the restore entry, a stop, and a block, and name the source in the reason of both controls. |
@@ -194,13 +194,13 @@ flowchart TD
 | Unrecorded costs | Refuse opening spend while the ledger's unrecorded-cost file exists, because its calls count as their reservations until `admin repair`, which can lower them. |
 | Open calls | List those of the current UTC month with a warning to settle any with a known cost first, because opening spend subtracts their reservations. |
 | Earlier open calls | List those of earlier months, such as calls that a restore reopened, with a warning to settle any with a known cost and never to enter one as other cost, because the next run settles it. |
-| Test ledger totals | Enter 0 for both, or a chosen amount to test a limit, because a fake model has no provider. With archived costs the ledger lacks, enter what it already counts plus those. |
+| Test ledger totals | Enter 0 for both, or a chosen amount to test a limit, because a fake model has no provider. With archived costs the ledger lacks, enter what it already counts plus those, unless an earlier opening spend includes them. After a restore, include the lost model costs of the month too. |
 | Archived costs | Show every line of every archived unrecorded-cost file, grouped by reservation month, with the total of each month. |
 | Archived calls in the ledger | Mark each whose reservation the ledger has as open, or as settled with its cost after correction. The human settles an open one instead of entering it as other cost, which would count it twice. |
 | Already entered | For each earlier month with archived costs, show the opening spend and other costs that the ledger already has for it. |
-| Clock that ran ahead | Show apart each archived cost reserved after today or after its file was archived, so the human counts it in the month it was really made. |
+| Clock that ran ahead | Show apart each archived cost reserved after today or after its file was archived, so the human counts it in the month it was really made. Show those that the ledger already holds on their own, because only an open one still needs a settlement. |
 | Orphaned companions | Show every other archived file that has no archived ledger with the same timestamp, such as the `-journal` of an unreadable ledger whose archive was interrupted. |
-| Damaged lines | Show each with its file and line number, and refuse until the human states the UTC day and cost of its call, named by file and line number. |
+| Damaged lines | Show each with its file and line number, and refuse until the human states the UTC day and cost of its call, named by file and line number. If the ledger has the call, the human corrects it with `settle` and states a cost of 0, so it does not count twice. |
 | Handled damaged lines | Need no statement. An entry handled the line if its line number and SHA-256 match and it was written before the file was archived, with no call reserved in between. |
 | Unknown time | Treat a line without a valid reservation time as damaged. |
 | Earlier damaged lines | Only show a damaged line whose file was archived in an earlier UTC month, because it cannot hold a call of the current month. |
@@ -208,7 +208,7 @@ flowchart TD
 | Totals | After the stop, a human reads and enters the provider totals for the current UTC month and day. |
 | Missing monthly costs | The human adds archived costs reserved this UTC month that are missing from the provider's monthly total. |
 | Missing daily costs | The human adds archived costs reserved today that are missing from the provider's daily total. |
-| Archived costs left out | Before the human types `yes`, warn if the opening spend of the month or day, earlier and new, is below the archived costs of that period whose calls the ledger lacks, because only opening spend can count them. |
+| Archived costs left out | Before the human types `yes`, warn if the opening spend of the month or day, earlier and new, is below the archived costs of that period whose calls the ledger lacks, because only opening spend can count them. Earlier opening spend cannot hold a call reserved after it. |
 | Zero | Require explicit totals even when zero. |
 | Difference | Subtract what the ledger already counts for each period: earlier opening spend, open reservations, and settlements. |
 | Corrected settlements | Subtract what they cost after correction, even when lowered, so costs match the provider's and limits can only count too much. |
@@ -225,7 +225,7 @@ flowchart TD
 | Resume and lift | Require opening spend after the latest create/restore entry. |
 | Human check | Check why the old ledger was stopped or blocked, then clear each control separately with a reason. |
 | Lost entries | Re-enter lost other costs, income, refunds, credit purchases, and corrections for every affected month. |
-| Lost model costs | Enter those from earlier months as other costs, except for calls the ledger has as open, which `settle` closes. Those of the current month are in opening spend. |
+| Lost model costs | Enter those from earlier months as other costs, except for calls the ledger has as open, which `settle` closes. Include those of the current month in the opening spend totals, also for a test ledger. |
 | Success | Defer judging affected months until their history is restored. |
 
 ## Unrecorded costs

@@ -181,6 +181,88 @@ def test_an_archived_cost_that_counted_calls_cancel_out_warns_until_it_is_entere
     assert "WARNING: opening spend" not in capsys.readouterr().out
 
 
+def test_opening_spend_before_an_archived_call_does_not_hold_its_cost(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert human.run(*_spend("0.0001", "0.0001")) == 0
+    later = "main.db.archive-20261224T050000000000Z"
+    _archive(path, later, UnrecordedCost("missing", 10, "2026-12-24T04:00:00.000000Z"))
+    human.clock.set("2026-12-24T06:00:00.000000Z")
+    capsys.readouterr()
+    assert human.run(*_spend("0.0001", "0.0001")) == 0  # The provider did not show the call yet.
+    output = capsys.readouterr().out
+    for period in ("month", "day"):
+        assert (
+            f"WARNING: opening spend for the {period} after {START} would be"
+            f" 0.000000 in all, below the 0.000010 of archived costs after {START} that"
+        ) in output
+    for _ in range(2):
+        assert human.run(*_spend("0.00011", "0.00011")) == 0
+        assert "WARNING" not in capsys.readouterr().out
+
+
+def test_earlier_opening_spend_of_the_month_does_not_hold_a_cost_for_the_day(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _archive(path, NEWER, UnrecordedCost("missing", 10, TODAY))
+    for _ in range(2):
+        assert human.run(*_spend("0.00001", "0")) == 0
+        output = capsys.readouterr().out
+        assert "WARNING: opening spend for the day would be 0.000000 in all" in output
+        assert "WARNING: opening spend for the month" not in output
+
+
+def test_each_period_warns_only_once(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert human.run(*_spend("0", "0")) == 0
+    later = "main.db.archive-20261224T050000000000Z"
+    _archive(path, later, UnrecordedCost("missing", 10, "2026-12-24T04:00:00.000000Z"))
+    human.clock.set("2026-12-24T06:00:00.000000Z")
+    capsys.readouterr()
+    assert human.run(*_spend("0", "0")) == 0
+    assert capsys.readouterr().out.count("WARNING: opening spend") == 2
+
+
+def test_a_damaged_line_of_a_call_that_the_ledger_has_is_stated_as_0(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    open_for_calls(path, human.clock)
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        writer.reserve("a", 9)
+        writer.stop("test")
+    file = _archive(path, NEWER)
+    file.write_bytes(b"cut off\n")
+    settle = ("settle", "main", "--call", "a", "--amount-usd", "0.000005", "--reason", "checked")
+    assert human.run(*settle) == 0
+    capsys.readouterr()
+    assert human.run(*_spend("0.000005", "0.000005", f"{file.name}:1:2026-12-24:0")) == 0
+    output = capsys.readouterr().out
+    assert "WARNING: opening spend" not in output
+    assert "stated as 0.000000 on 2026-12-24" in output
+    assert "The ledger lacks" not in output
+    assert spending(path, human.clock) == (0, 0)  # The settlement counts the call.
+
+
+def test_a_cost_from_a_fast_clock_whose_call_the_ledger_has_is_shown_apart(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    open_for_calls(path, human.clock)
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        writer.reserve("known", 9)
+    early = "main.db.archive-20261224T000000000000Z"  # Before START, when both were reserved.
+    _archive(path, early, UnrecordedCost("known", 5, START), UnrecordedCost("lost", 5, START))
+    assert refused(human, "opening-spend", "main")
+    shown = capsys.readouterr().out.partition("Archived costs from a clock")[2]
+    [lost, known] = shown.split("Archived costs from a clock")
+    assert "with other-cost:\n" in lost
+    assert "call 'lost'" in lost
+    assert "call 'known'" not in lost
+    assert "enter nothing else for them:\n" in known
+    assert "call 'known'" in known
+    assert "call 'lost'" not in known
+
+
 def test_opening_spend_of_another_day_or_month_does_not_hold_an_archived_cost(
     path: Path, human: Human, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -281,7 +363,7 @@ def test_a_damaged_line_that_an_entry_handled_needs_no_statement(
     assert "Entry 9 of this ledger handles the line" in capsys.readouterr().out
     statement = f"{NEWER}.unrecorded:1:2026-12-24:0.000005"
     assert refused(human, *_spend("0", "0", statement))
-    assert "need no statement" in capsys.readouterr().err
+    assert "not damaged archived lines that need a statement" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -315,11 +397,12 @@ def test_a_damaged_line_must_be_stated_by_its_file_and_number(
     assert "Damaged archived lines, with an unknown day or cost:" in output
     assert f"  {file.name}:2: starts with b'cut\\x1b[2J', SHA-256" in output
     assert "New opening spend" not in output
-    assert f"--archived-line FILE:LINE:YYYY-MM-DD:USD: {file.name}:2, {file.name}:3\n" in error
+    assert "if this ledger has the call, correct it with settle and state 0 as the cost" in error
+    assert error.endswith(f" twice: {file.name}:2, {file.name}:3\n")
 
     second, third = f"{file.name}:2:2026-12-24:0.0003", f"{file.name}:3:2026-12-01:0.004"
     assert refused(human, *_spend("1", "1", second))
-    assert capsys.readouterr().err.endswith(f"YYYY-MM-DD:USD: {file.name}:3\n")
+    assert capsys.readouterr().err.endswith(f" twice: {file.name}:3\n")
     assert human.run(*_spend("0.00431", "0.000299", second, third)) == 0
     output = capsys.readouterr().out
     assert "Archived costs of 2026-12, 0.004310 in total:" in output
@@ -367,9 +450,9 @@ def test_an_intact_line_without_a_valid_time_must_be_stated(
 @pytest.mark.parametrize(
     ("lines", "error"),
     [
-        (["{file}:1:2026-12-24:1"], "these archived lines need no statement: {file}:1"),
-        (["{file}:3:2026-12-24:1"], "these archived lines need no statement: {file}:3"),
-        (["other:2:2026-12-24:1"], "these archived lines need no statement: other:2"),
+        (["{file}:1:2026-12-24:1"], "lines that need a statement: {file}:1"),
+        (["{file}:3:2026-12-24:1"], "lines that need a statement: {file}:3"),
+        (["other:2:2026-12-24:1"], "lines that need a statement: other:2"),
         (["{file}:2:2026-12-24:1", "{file}:2:2026-12-23:1"], "a line more than once"),
         (["{file}:2:2026-12-25:1"], "a day that has not begun"),
     ],

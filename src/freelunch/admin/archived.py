@@ -12,7 +12,6 @@ from freelunch.ledger import (
     Kind,
     Ledger,
     SavedLine,
-    Spending,
     archived_at,
     archived_costs,
     read_unrecorded_costs,
@@ -22,20 +21,22 @@ from freelunch.ledger import (
 
 
 @dataclass(frozen=True)
+class ArchivedCost:
+    """`reserved_at` is only a UTC day if a human stated it."""
+
+    reserved_at: str
+    micro_usd: int
+    text: str
+    missing: bool
+
+
+@dataclass(frozen=True)
 class Archived:
     """What opening spend shows about archived files, and what it needs to know from them."""
 
     lines: tuple[str, ...]
-    missing: Spending  # Reserved in the current UTC month and day, and not in the ledger.
+    missing: tuple[ArchivedCost, ...]  # Of the current UTC month, and not in the ledger.
     unexplained: tuple[str, ...]  # Damaged lines that may hold a call of this month.
-
-
-@dataclass(frozen=True)
-class _Cost:
-    day: str
-    micro_usd: int
-    text: str
-    missing: bool
 
 
 def archived_spending(
@@ -48,8 +49,10 @@ def archived_spending(
     if any(line.day > today for line in stated):
         raise RefusedError("--archived-line names a day that has not begun")
     entries = ledger.entries()
-    months: dict[str, list[_Cost]] = defaultdict(list)
-    unexplained, damaged, misdated, lines = [], [], [], []
+    months: dict[str, list[ArchivedCost]] = defaultdict(list)
+    unexplained, damaged, lines = [], [], []
+    misdated: list[str] = []
+    misdated_known: list[str] = []
     for archived in archived_costs(path):
         file = unrecorded_path(archived)
         archived_time = archived_at(file)
@@ -65,21 +68,27 @@ def archived_spending(
             if cost and day:
                 # No call can be reserved after its line was archived.
                 if day > today or cost.reserved_at > (archived_time or cost.reserved_at):
-                    misdated.append(text)
+                    (misdated_known if state else misdated).append(text)
                 else:
-                    months[day[:7]].append(_Cost(day, cost.micro_usd, text, missing=not state))
+                    months[day[:7]].append(
+                        ArchivedCost(cost.reserved_at, cost.micro_usd, text, missing=not state)
+                    )
             elif state:
                 damaged.append(text)
             elif name in explained:
                 line = explained.pop(name)
                 text += f", stated as {usd(line.micro_usd)} on {line.day}"
-                months[line.day[:7]].append(_Cost(line.day, line.micro_usd, text, missing=True))
+                months[line.day[:7]].append(
+                    ArchivedCost(line.day, line.micro_usd, text, missing=True)
+                )
             else:
                 damaged.append(text)
                 if (archived_time or today)[:7] >= today[:7]:
                     unexplained.append(name)
     if explained:
-        raise RefusedError(f"these archived lines need no statement: {', '.join(explained)}")
+        raise RefusedError(
+            "these are not damaged archived lines that need a statement: " + ", ".join(explained)
+        )
     for month, costs in sorted(months.items()):
         total = usd(sum(cost.micro_usd for cost in costs))
         lines += [f"Archived costs of {month}, {total} in total:", *(cost.text for cost in costs)]
@@ -91,20 +100,24 @@ def archived_spending(
             " made, with the totals you enter or with other-cost:",
             *misdated,
         ]
+    if misdated_known:
+        lines += [
+            "Archived costs from a clock that ran ahead, which this ledger already holds. Use"
+            " settle for an open call, and enter nothing else for them:",
+            *misdated_known,
+        ]
     if damaged:
         lines += ["Damaged archived lines, with an unknown day or cost:", *damaged]
     lines += [f"Archived without its ledger: {file}" for file in unmatched_archives(path)]
     current = months.pop(today[:7], [])
-    missing = Spending(
-        sum(cost.micro_usd for cost in current if cost.missing),
-        sum(cost.micro_usd for cost in current if cost.missing and cost.day == today),
-    )
-    if missing.month_micro_usd:
+    missing = tuple(cost for cost in current if cost.missing and cost.micro_usd)
+    if missing:
+        month = usd(sum(cost.micro_usd for cost in missing))
+        day = usd(sum(cost.micro_usd for cost in missing if cost.reserved_at[:10] == today))
         lines.append(
-            f"The ledger lacks {usd(missing.month_micro_usd)} of these for this month and"
-            f" {usd(missing.day_micro_usd)} for today. Add what the provider's totals lack to the"
-            " totals you enter. For a test ledger, enter what is already counted plus these, unless"
-            " an earlier opening spend includes them."
+            f"The ledger lacks {month} of these for this month and {day} for today. Add what the"
+            " provider's totals lack to the totals you enter. For a test ledger, enter what is"
+            " already counted plus these, unless an earlier opening spend includes them."
         )
     if months or damaged:
         lines.append(

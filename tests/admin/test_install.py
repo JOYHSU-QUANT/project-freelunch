@@ -257,6 +257,19 @@ def test_an_interrupted_write_is_rolled_back_before_the_ledger_is_archived(
     assert read_copy(path.with_name(ARCHIVE)).entry_count == 3
 
 
+def test_a_restore_compares_with_an_interrupted_ledger_only_once_it_is_rolled_back(
+    backed_up: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    worker = start_worker(crash_during_a_write, str(backed_up.resolve()), START)
+    assert exit_code(worker) == CRASH
+    assert human.run("restore", "main", "--source", BACKUP) == 1
+    output = capsys.readouterr().out
+    assert "How it differs from the old ledger is shown once the write is rolled back" in output
+    assert "no readable old ledger" not in output
+    assert human.run(*_restore()) == 0
+    assert "How it differs from the old ledger" not in capsys.readouterr().out
+
+
 def test_a_ledger_archived_with_the_journal_of_a_write_that_changed_nothing_can_be_restored(
     path: Path, human: Human
 ) -> None:
@@ -717,7 +730,7 @@ def test_a_restore_of_the_whole_history_leaves_nothing_out(
     assert human.run(*_restore()) == 1
     output = capsys.readouterr().out
     assert "will lack" not in output
-    assert "later latest entry" not in output
+    assert "has a later entry" not in output
 
 
 def test_a_restore_warns_about_a_copy_with_a_later_entry(
@@ -730,7 +743,7 @@ def test_a_restore_warns_about_a_copy_with_a_later_entry(
     human.answer = "no"
     capsys.readouterr()
     assert human.run(*_restore()) == 1
-    warning = f"WARNING: main.db.backup-{LATER_ATTEMPT} has a later latest entry, {LATER}"
+    warning = f"WARNING: main.db.backup-{LATER_ATTEMPT} has a later entry, {LATER}. To keep more"
     assert warning in capsys.readouterr().out
 
 

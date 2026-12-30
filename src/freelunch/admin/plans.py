@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
-from freelunch.admin.archived import archived_spending
+from freelunch.admin.archived import ArchivedCost, archived_spending
 from freelunch.admin.console import RefusedError
 from freelunch.admin.inputs import months_through, usd
 from freelunch.admin.lines import Action, CheckedLine, check_lines
@@ -133,7 +133,8 @@ def _plan_opening_spend(
         return Plan(
             tuple(lines),
             refusal="nothing was written; state the UTC day and cost of the call in each of these"
-            " lines with --archived-line FILE:LINE:YYYY-MM-DD:USD: "
+            " lines with --archived-line FILE:LINE:YYYY-MM-DD:USD, and if this ledger has the call,"
+            " correct it with settle and state 0 as the cost, so it does not count twice: "
             + ", ".join(archived.unexplained),
         )
     month_missing = options.month_total_usd - counted.month_micro_usd
@@ -148,26 +149,41 @@ def _plan_opening_spend(
     return Plan(tuple(lines), lambda writer: writer.opening_spend(month, day))
 
 
-def _archived_warnings(ledger: Ledger, today: str, new: Spending, missing: Spending) -> list[str]:
+def _archived_warnings(
+    ledger: Ledger, today: str, new: Spending, missing: tuple[ArchivedCost, ...]
+) -> list[str]:
     """Only opening spend can count an archived cost of this month whose call the ledger lacks."""
-    spent = [
-        entry
-        for entry in ledger.entries()
-        if entry.kind is Kind.OPENING_SPEND and entry.written_at[:7] == today[:7]
-    ]
-    month = new.month_micro_usd + sum(entry.amount_micro_usd or 0 for entry in spent)
-    day = new.day_micro_usd + sum(
-        entry.daily_micro_usd or 0 for entry in spent if entry.written_at[:10] == today
-    )
-    return [
-        f"WARNING: opening spend for the {period} would be {usd(total)} in all, below the"
-        f" {usd(least)} of archived costs that this ledger lacks, so it may leave some out"
-        for period, total, least in (
-            ("month", month, missing.month_micro_usd),
-            ("day", day, missing.day_micro_usd),
-        )
-        if total < least
-    ]
+    entries = [entry for entry in ledger.entries() if entry.kind is Kind.OPENING_SPEND]
+    warnings = []
+    for period, start, amount, spent in (
+        (
+            "month",
+            today[:7],
+            new.month_micro_usd,
+            [(entry.written_at, entry.amount_micro_usd or 0) for entry in entries],
+        ),
+        (
+            "day",
+            today,
+            new.day_micro_usd,
+            [(entry.written_at, entry.daily_micro_usd or 0) for entry in entries],
+        ),
+    ):
+        costs = [cost for cost in missing if cost.reserved_at.startswith(start)]
+        earlier = [(time, spending) for time, spending in spent if time.startswith(start)]
+        # Opening spend cannot include a call reserved after it, so check from each one on, too.
+        for since in ["", *(time for time, _ in earlier)]:
+            least = sum(cost.micro_usd for cost in costs if cost.reserved_at > since)
+            total = amount + sum(spending for time, spending in earlier if time > since)
+            if total < least:
+                after = f" after {since}" if since else ""
+                warnings.append(
+                    f"WARNING: opening spend for the {period}{after} would be {usd(total)} in all,"
+                    f" below the {usd(least)} of archived costs{after} that this ledger lacks, so"
+                    " it may leave some out"
+                )
+                break
+    return warnings
 
 
 def _amount_line(period: str, total: int, missing: int, recorded: int) -> str:

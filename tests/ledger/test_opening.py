@@ -1,5 +1,6 @@
 """Creating and opening a ledger, and everything that makes one unreadable."""
 
+import errno
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
@@ -571,6 +572,22 @@ def test_an_interrupted_write_that_another_program_undoes_first_is_no_error(
     with open_ledger(path, clock, connection_type=OvertakenConnection) as ledger:
         assert len(ledger.entries()) == 3
     assert path.read_bytes() == before
+
+
+def test_an_interrupted_write_that_cannot_be_checked_on_a_copy_is_a_write_error(
+    path: Path, clock: ControlledClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    assert exit_code(start_worker(crash_during_a_write, str(path), START)) == CRASH
+    before = path.read_bytes()
+    monkeypatch.setattr("freelunch.ledger.store.shutil.copyfile", full)
+    with pytest.raises(LedgerWriteError, match=r"on a copy: No space left on device$"):
+        open_ledger(path, clock)
+    assert path.read_bytes() == before
+    assert path.with_name("main.db-journal").exists()
+    assert not temporary_files(path)
 
 
 def test_the_clock_is_read_only_with_the_write_lock(path: Path) -> None:

@@ -216,7 +216,7 @@ def _errors_as(otherwise: type[LedgerError]) -> Iterator[None]:
 
 
 class Ledger:
-    """An open ledger. Only `open_ledger` makes one. Close it or use it in a `with`."""
+    """An open ledger. `open_ledger` and `open_copy` make one. Close it or use it in a `with`."""
 
     def __init__(self, connection: sqlite3.Connection, clock: UtcClock, mark: Mark) -> None:
         self._connection = connection
@@ -901,13 +901,18 @@ def _check_rollback(path: Path) -> None:
     This undoes it only in a copy, because SQLite deletes the journal of a damaged ledger too.
     """
     prefix = f"{path.name}{TEMPORARY}"  # So one that a crash leaves is listed as a leftover.
-    with tempfile.TemporaryDirectory(dir=path.parent, prefix=prefix) as folder:
-        copy = Path(folder) / path.name
-        shutil.copyfile(path, copy)
-        with contextlib.suppress(FileNotFoundError):  # Another command just undid the write.
-            shutil.copyfile(companion_paths(path)[0], companion_paths(copy)[0])
-        [connection, _] = _open(copy, "rw", BUSY_SECONDS, sqlite3.Connection)
-        connection.close()
+    try:
+        with tempfile.TemporaryDirectory(dir=path.parent, prefix=prefix) as folder:
+            copy = Path(folder) / path.name
+            shutil.copyfile(path, copy)
+            with contextlib.suppress(FileNotFoundError):  # Another command just undid the write.
+                shutil.copyfile(companion_paths(path)[0], companion_paths(copy)[0])
+            [connection, _] = _open(copy, "rw", BUSY_SECONDS, sqlite3.Connection)
+            connection.close()
+    except OSError as error:
+        raise LedgerWriteError(
+            f"cannot check the interrupted write on a copy: {error.strerror}"
+        ) from error
 
 
 def _open(

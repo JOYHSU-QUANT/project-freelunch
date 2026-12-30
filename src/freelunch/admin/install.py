@@ -47,9 +47,10 @@ from freelunch.state import run_lock
 
 NEXT = "It is stopped and blocked. Next: opening-spend, then resume and lift."
 HISTORY = (
-    "Then enter each other cost, income, refund, credit purchase, and correction it lacks, and what"
-    " it lacks of the model costs of earlier months with other-cost. Opening spend already holds"
-    " those of this month."
+    "Include the model costs of this month in opening-spend, also for a test ledger. Then enter"
+    " each other cost, income, refund, credit purchase, and correction it lacks, and what it lacks"
+    " of the model costs of earlier months with other-cost, but use settle for a call that is open"
+    " in it."
 )
 AGAIN = "run the command again, which keeps the files archived so far"
 NEEDED = {"replace": ("reason",), "restore": ("source", "reason")}
@@ -137,14 +138,16 @@ def _inspect(path: Path, options: argparse.Namespace, clock: UtcClock, *, roll_b
             # Once archived, it would keep opening spend from ever being entered.
             raise RefusedError(
                 f"{error}; note the costs in it, move it away and keep it, then include them in"
-                " opening-spend or other-cost"
+                " opening-spend or other-cost, but use settle for a call that is open in the ledger"
             ) from error
     unknown = "unknown, so state it with --mark"
+    interrupted = False
     try:
         [old_lines, old] = _old_ledger(path, clock, roll_back=roll_back)
     except InterruptedWriteError as error:  # Only showing changes nothing.
         [old_lines, old] = (f"Old ledger: {error}",), None
         unknown = "not known until the write is rolled back"
+        interrupted = True
     [copies, unreadable] = _copies(path)
     name = getattr(options, "source", None)
     source = None if name is None else _source(path, name)
@@ -154,9 +157,16 @@ def _inspect(path: Path, options: argparse.Namespace, clock: UtcClock, *, roll_b
         lines += [f"  {file.name}: {_facts(copy)}" for file, copy in copies.items()]
         lines += [f"Cannot be restored from {line}" for line in unreadable]
     if source is not None:
-        lines += [f"Restore from {name}: {_facts(source)}", *_differences(source, old)]
+        lines.append(f"Restore from {name}: {_facts(source)}")
+        if interrupted:
+            lines.append(
+                "How it differs from the old ledger is shown once the write is rolled back"
+            )
+        else:
+            lines += _differences(source, old)
         lines += [
-            f"WARNING: {file.name} has a later latest entry, {copy.latest_at}"
+            f"WARNING: {file.name} has a later entry, {copy.latest_at}. To keep more history,"
+            " answer no and restore from it."
             for file, copy in copies.items()
             if copy.latest_at > source.latest_at
         ]
