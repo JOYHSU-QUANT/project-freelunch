@@ -21,8 +21,17 @@ from freelunch.ledger import (
 )
 from freelunch.state import LockHeldError, run_lock
 from tests.admin.conftest import Human, refused
+from tests.budget.conftest import open_for_calls
 from tests.conftest import START, ControlledClock, TickingClock
-from tests.ledger.conftest import crash_during_a_write, create_main, dangling_link, entries
+from tests.ledger.conftest import (
+    change_protected,
+    crash_during_a_write,
+    create_main,
+    damage_during_a_write,
+    dangling_link,
+    entries,
+    raw,
+)
 from tests.worker import CRASH, exit_code, start_worker
 
 REPLACE = ("replace", "main", "--reason", "damaged disk")
@@ -45,16 +54,6 @@ def _files() -> list[str]:
 
 def _save_cost(path: Path) -> None:
     save_unrecorded_cost(path, UnrecordedCost("a", 5, START))
-
-
-def _damage_during_a_write(path: Path) -> tuple[bytes, bytes]:
-    """Damage a ledger with an interrupted write beyond what its journal can undo."""
-    assert exit_code(start_worker(crash_during_a_write, str(path.resolve()), START)) == CRASH
-    content = path.read_bytes()
-    # The journal holds only the pages that the write changed.
-    damaged = content[:4096] + b"x" * (len(content) - 4096)
-    path.write_bytes(damaged)
-    return damaged, path.with_name("main.db-journal").read_bytes()
 
 
 @pytest.fixture
@@ -120,7 +119,7 @@ def test_a_backup_never_overwrites_an_earlier_one(path: Path, human: Human) -> N
 def test_a_backup_of_a_ledger_that_a_rollback_cannot_save_keeps_its_journal(
     path: Path, human: Human
 ) -> None:
-    [damaged, journal] = _damage_during_a_write(path)
+    [damaged, journal] = damage_during_a_write(path)
     assert refused(human, "backup", "main")
     assert _files() == ["main.db", "main.db-journal"]
     assert path.read_bytes() == damaged
@@ -236,7 +235,7 @@ def test_every_file_beside_an_unreadable_ledger_is_archived_as_it_was(
 def test_the_journal_of_a_ledger_that_a_rollback_cannot_save_is_archived(
     path: Path, human: Human, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    [damaged, journal] = _damage_during_a_write(path)
+    [damaged, journal] = damage_during_a_write(path)
     assert human.run(*REPLACE, "--mark", "test") == 0
     assert "unreadable, because" in capsys.readouterr().out
     assert path.with_name(ARCHIVE).read_bytes() == damaged
@@ -248,7 +247,10 @@ def test_an_interrupted_write_is_rolled_back_before_the_ledger_is_archived(
 ) -> None:
     assert exit_code(start_worker(crash_during_a_write, str(path.resolve()), START)) == CRASH
     assert human.run("replace", "main") == 1
-    assert "unreadable, because a write was interrupted" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "Old ledger: a write was interrupted; any command that writes rolls it back" in output
+    assert "Mark: not known until the write is rolled back" in output
+    assert "--mark" not in output
     assert path.with_name("main.db-journal").exists()  # Showing changes nothing.
     assert human.run(*REPLACE) == 0
     assert _files() == ["main.db", ARCHIVE]
@@ -273,7 +275,10 @@ def test_a_cost_file_that_opening_spend_could_not_read_is_not_archived(
     path.with_name("main.db.unrecorded").mkdir()
     assert human.run(*REPLACE) == 1
     assert human.prompts == 0
-    assert "not a regular file; look at it and move it away first" in capsys.readouterr().err
+    assert (
+        "not a regular file; note the costs in it, move it away and keep it"
+        in capsys.readouterr().err
+    )
     assert _files() == ["main.db", "main.db.unrecorded"]
 
 
@@ -376,7 +381,10 @@ def test_a_restore_without_a_source_lists_what_it_can_restore(
     facts = f"test, created {START}, latest entry {START}, 3 entries"
     assert f"It can be restored from:\n  main.db.archive-{LATER_ATTEMPT}: {facts}" in output
     assert f"\n  {BACKUP}: {facts}" in output
-    assert "20261201" not in output
+    unreadable = (
+        "Cannot be restored from main.db.backup-20261201T000000000000Z, because file is not"
+    )
+    assert f"\n{unreadable} a database" in output
 
 
 def test_a_restore_says_that_nothing_can_be_restored(
@@ -572,6 +580,8 @@ def test_an_interrupted_replacement_keeps_the_mark_when_it_is_repeated(
     assert human.run(*REPLACE) == 0
     output = capsys.readouterr().out
     assert f"Old ledger, already archived as {path.with_name(ARCHIVE)}: test, created" in output
+    assert "Stop: active since" in output
+    assert "Block: active since" in output
     assert "Mark: test" in output
     assert path.with_name(f"main.db.archive-{LATER_ATTEMPT}.unrecorded").exists()
 
@@ -652,6 +662,90 @@ def test_a_restore_warns_about_each_difference_from_the_old_ledger(
     latest = f"the latest entry time differs: {START} here, and {LATER} in the old ledger"
     assert f"WARNING: {latest}" in output
     assert "WARNING: the entry count differs: 3 here, and 4 in the old ledger" in output
+
+
+def test_a_restore_lists_the_money_entries_it_leaves_out(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    open_for_calls(path, human.clock)  # Entries 4 to 7.
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        for call in ("kept open", "kept settled"):
+            writer.reserve(call, 9)
+        writer.settle("kept settled", 8)
+        writer.other_cost(100, ["2026-11"], reason="kept")  # Entry 11.
+    assert human.run("backup", "main") == 0
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        writer.correct(11, 10, reason="typo")  # Entry 12.
+        writer.settle("kept open", 7)
+        writer.reserve("lost", 9)
+        writer.correct(writer.settle("lost", 20), 6)  # Entries 15, 16 for its block, and 17.
+        writer.reserve("lost open", 5)
+        lost = writer.other_cost(30, ["2026-11", "2026-12"], reason="server")
+        writer.correct(lost, 40, reason="late bill")
+        writer.income(50, "2026-12", reason="sale")
+        writer.credit_purchase(60, reason="credits")
+        writer.stop("checked")
+        writer.opening_spend(1, 1)
+    human.clock.advance(seconds=1)
+    human.answer = "no"
+    capsys.readouterr()
+    assert human.run(*_restore()) == 1
+    shown = capsys.readouterr().out.splitlines()
+    first = shown.index("WARNING: the restored ledger will lack these entries of the old one:")
+    end = next(i for i, line in enumerate(shown) if line.startswith("To be archived"))
+    day = "on 2026-12-24"
+    assert shown[first + 1 : end] == [
+        f"Entry 12: correction {day}, of entry 11, because 'typo': -0.000090",
+        "  2026-11: -0.000090",
+        f"Entry 13: settlement {day}, for call 'kept open': 0.000007",
+        "  2026-12: 0.000007",
+        f"Entry 19: other_cost {day}, because 'server': 0.000040",
+        "  2026-11: 0.000020",
+        "  2026-12: 0.000020",
+        f"Entry 21: income {day}, because 'sale': 0.000050",
+        "  2026-12: 0.000050",
+        f"Entry 22: credit_purchase {day}, because 'credits': 0.000060",
+        f"Entry 24: opening_spend {day}: 0.000001",
+        "Model calls of 2026-12: 2, which count as 0.000011",
+    ]
+
+
+def test_a_restore_of_the_whole_history_leaves_nothing_out(
+    backed_up: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    human.answer = "no"
+    assert human.run(*_restore()) == 1
+    output = capsys.readouterr().out
+    assert "will lack" not in output
+    assert "later latest entry" not in output
+
+
+def test_a_restore_warns_about_a_copy_with_a_later_entry(
+    backed_up: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open_ledger(backed_up, human.clock) as ledger, ledger.write() as writer:
+        writer.stop("later")
+    assert human.run("backup", "main") == 0
+    backed_up.unlink()
+    human.answer = "no"
+    capsys.readouterr()
+    assert human.run(*_restore()) == 1
+    warning = f"WARNING: main.db.backup-{LATER_ATTEMPT} has a later latest entry, {LATER}"
+    assert warning in capsys.readouterr().out
+
+
+def test_text_from_a_damaged_ledger_cannot_control_the_terminal(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with raw(path) as connection:
+        damage = "UPDATE entries SET reason = CAST(x'1B5B324AFF' AS TEXT) WHERE id = 2"
+        change_protected(connection, "entries", damage)
+    assert human.run("backup", "main") == 1
+    assert human.run("replace", "main") == 1
+    output = "".join(capsys.readouterr())
+    assert "\\x1b[2J" in output
+    assert "\x1b" not in output
+    assert "Mark: unknown" in output
 
 
 def test_a_restore_warns_if_the_backup_is_from_another_creation(

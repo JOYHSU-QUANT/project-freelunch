@@ -2,6 +2,7 @@
 
 import dataclasses
 import os
+import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 
@@ -21,10 +22,11 @@ from freelunch.ledger import (
     MissingLedgerError,
     RejectedEntryError,
     UnreadableLedgerError,
+    archived_at,
     archived_costs,
     archived_ledgers,
-    archived_month,
     backups,
+    open_copy,
     open_ledger,
     read_copy,
     restore_ledger,
@@ -212,6 +214,30 @@ def test_only_an_interrupted_write_is_reported_as_one(path: Path, clock: Control
     assert not isinstance(raised.value, InterruptedWriteError)
 
 
+def test_a_copy_opened_in_memory_cannot_be_written(ledger: Ledger, clock: ControlledClock) -> None:
+    with open_copy(ledger.copy(), clock) as copy:
+        assert copy.entries() == ledger.entries()
+        with pytest.raises(LedgerWriteError, match="readonly"), copy.write() as writer:
+            writer.stop("s")
+
+
+def test_a_failed_copy_leaves_no_transaction_open(path: Path, clock: ControlledClock) -> None:
+    class FailingConnection(sqlite3.Connection):
+        fail = False
+
+        def serialize(self, *, name: str = "main") -> bytes:
+            if self.fail:
+                raise sqlite3.OperationalError("out of memory")
+            return super().serialize(name=name)
+
+    with open_ledger(path, clock, connection_type=FailingConnection) as ledger:
+        FailingConnection.fail = True
+        with pytest.raises(UnreadableLedgerError, match="out of memory"):
+            ledger.copy()
+        with ledger.write() as writer:
+            writer.stop("s")
+
+
 # Restoring
 
 
@@ -287,6 +313,15 @@ def test_a_restore_needs_a_new_ledger_name(
         restore_ledger(backup, clock, ledger.copy(), source="copy", reason="lost disk")
 
 
+def test_a_restore_never_prepares_a_ledger_under_its_final_name(
+    ledger: Ledger, path: Path, clock: ControlledClock
+) -> None:
+    final = path.with_name("other.db")
+    with pytest.raises(InvalidLedgerNameError, match="not a temporary name"):
+        restore_ledger(final, clock, ledger.copy(), source="copy", reason="lost disk")
+    assert not final.exists()
+
+
 def test_a_copy_that_was_changed_into_something_else_cannot_be_restored(
     prepared: Path, clock: ControlledClock
 ) -> None:
@@ -338,7 +373,7 @@ FINAL = "main.db-journal"
         ([A, B, FINAL], {B: [FINAL]}),  # Its ledger was the last one archived.
         ([A, B, FINAL, "main.db"], {}),  # It belongs to the ledger beside it.
         ([A, f"{B}-journal", C], {A: [f"{B}-journal"]}),
-        ([f"{A}-journal", B, C], {B: [f"{A}-journal"], C: [f"{A}-journal"]}),
+        ([f"{A}-journal", B, C], {}),  # No ledger was archived before it.
         ([A, f"{B}-wal", f"{B}.unrecorded"], {}),
     ],
 )
@@ -356,11 +391,11 @@ def test_a_journal_belongs_to_the_ledger_archived_just_before_it(
 
 
 @pytest.mark.parametrize(
-    ("name", "month"),
+    ("name", "time"),
     [
-        (f"main.db.archive-{FIRST}.unrecorded", "2026-12"),
+        (f"main.db.archive-{FIRST}.unrecorded", "2026-12-01T00:00:00.000000Z"),
         ("main.db.archive-old.unrecorded", None),
     ],
 )
-def test_the_month_of_an_archive_is_in_its_name(name: str, month: str | None) -> None:
-    assert archived_month(Path(name)) == month
+def test_the_time_of_an_archive_is_in_its_name(name: str, time: str | None) -> None:
+    assert archived_at(Path(name)) == time

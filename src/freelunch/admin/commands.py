@@ -14,6 +14,7 @@ from freelunch.admin.console import (
     admin_lock,
     admin_lock_path,
     only_shown,
+    printable,
     show,
 )
 from freelunch.admin.inputs import parser
@@ -65,7 +66,7 @@ def main(
         else:
             result = _append(path, options, session)
     except (LedgerError, LockHeldError, OSError, RefusedError) as error:
-        print(f"{options.command} refused: {error}", file=sys.stderr)
+        print(printable(f"{options.command} refused: {error}"), file=sys.stderr)
         return 1
     try:
         show(result)
@@ -96,7 +97,8 @@ def _stop(path: Path, options: argparse.Namespace, clock: UtcClock) -> str:
     except ClockBehindError as error:
         # No call can be reserved now either, but that ends once the clock catches up.
         raise RefusedError(
-            f"no stop was recorded, because {error}; run stop again once the clock has passed that"
+            f"no stop was recorded, because {error}; run stop again once the clock has passed that,"
+            " or if the entry came from a clock that ran ahead, restore a backup from before it"
         ) from error
     return f"Stopped, as entry {entry} of {path.resolve()}."
 

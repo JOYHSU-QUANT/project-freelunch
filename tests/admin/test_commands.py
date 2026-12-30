@@ -15,7 +15,7 @@ from freelunch.ledger import Kind, open_ledger
 from freelunch.state import run_lock
 from tests.admin.conftest import Human, refused, spending
 from tests.conftest import START, ControlledClock
-from tests.ledger.conftest import crash_during_a_write, create_main, entries
+from tests.ledger.conftest import crash_during_a_write, create_main, damage_during_a_write, entries
 from tests.worker import CRASH, exit_code, start_worker
 
 
@@ -68,6 +68,16 @@ def old_ledger() -> Path:
 
 
 # Writing and confirming
+
+
+@pytest.mark.parametrize("command", [STOP, ZERO_SPENDING])
+def test_a_write_keeps_the_journal_of_a_ledger_that_a_rollback_cannot_save(
+    path: Path, human: Human, command: tuple[str, ...]
+) -> None:
+    [damaged, journal] = damage_during_a_write(path)
+    assert refused(human, *command)
+    assert path.read_bytes() == damaged
+    assert path.with_name("main.db-journal").read_bytes() == journal
 
 
 @pytest.mark.parametrize("command", CONFIRMED)

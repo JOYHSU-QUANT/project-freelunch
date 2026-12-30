@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 
 from freelunch.ledger import Entry, Ledger, Mark, create_ledger, ledger_path, open_ledger
-from tests.conftest import ControlledClock
-from tests.worker import CRASH
+from tests.conftest import START, ControlledClock
+from tests.worker import CRASH, exit_code, start_worker
 
 if sys.platform == "win32":
     import _winapi
@@ -29,6 +29,20 @@ def raw(path: Path) -> Iterator[sqlite3.Connection]:
         connection.close()
 
 
+def change_protected(connection: sqlite3.Connection, table: str, *statements: str) -> None:
+    """Change a protected table, then put its triggers back so only the rows differ."""
+    triggers = connection.execute(
+        "SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ?", (table,)
+    ).fetchall()
+    connection.execute("PRAGMA ignore_check_constraints = ON")
+    for name, _ in triggers:
+        connection.execute(f"DROP TRIGGER {name}")
+    for statement in statements:
+        connection.execute(statement)
+    for _, sql in triggers:
+        connection.execute(sql)
+
+
 def crash_during_a_write(path: str, now: str) -> None:
     """End this worker with unfinished changes in the ledger, and a journal to undo them."""
     with open_ledger(Path(path), ControlledClock(now)) as ledger, ledger.write() as writer:
@@ -37,6 +51,16 @@ def crash_during_a_write(path: str, now: str) -> None:
         for _ in range(100):
             writer.stop("x" * 1000)
         os._exit(CRASH)
+
+
+def damage_during_a_write(path: Path) -> tuple[bytes, bytes]:
+    """Damage a ledger with an interrupted write beyond what its journal can undo."""
+    assert exit_code(start_worker(crash_during_a_write, str(path.resolve()), START)) == CRASH
+    content = path.read_bytes()
+    # The journal holds only the pages that the write changed.
+    damaged = content[:4096] + b"x" * (len(content) - 4096)
+    path.write_bytes(damaged)
+    return damaged, path.with_name("main.db-journal").read_bytes()
 
 
 def entries(path: Path, clock: ControlledClock) -> list[Entry]:

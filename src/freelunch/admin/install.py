@@ -14,9 +14,11 @@ from freelunch.admin.console import (
     only_shown,
     show,
 )
+from freelunch.admin.lost import lost_lines
 from freelunch.admin.plans import control_lines
 from freelunch.clock import UtcClock
 from freelunch.ledger import (
+    InterruptedWriteError,
     LedgerCopy,
     Mark,
     UnreadableLedgerError,
@@ -28,8 +30,8 @@ from freelunch.ledger import (
     companion_paths,
     create_ledger,
     has_unrecorded_costs,
+    open_copy,
     open_ledger,
-    open_rolled_back,
     read_copy,
     read_unrecorded_costs,
     require_ledger,
@@ -44,6 +46,11 @@ from freelunch.ledger import (
 from freelunch.state import run_lock
 
 NEXT = "It is stopped and blocked. Next: opening-spend, then resume and lift."
+HISTORY = (
+    "Then enter each other cost, income, refund, credit purchase, and correction it lacks, and what"
+    " it lacks of the model costs of earlier months with other-cost. Opening spend already holds"
+    " those of this month."
+)
 AGAIN = "run the command again, which keeps the files archived so far"
 NEEDED = {"replace": ("reason",), "restore": ("source", "reason")}
 
@@ -51,13 +58,13 @@ NEEDED = {"replace": ("reason",), "restore": ("source", "reason")}
 def backup(path: Path, session: Session) -> str:
     require_ledger(path)
     with admin_lock(path):
-        with open_rolled_back(path, session.clock) as ledger:
+        with open_ledger(path, session.clock) as ledger:
             copy = ledger.copy()
         target = backup_path(path, session.clock.now())
         save_copy(target, copy)
         result = f"Backed up to {target}: {_facts(copy)}."
         if has_unrecorded_costs(path):
-            result += f"\nWARNING: the costs in {unrecorded_path(path)} are not in the backup."
+            result += f" WARNING: the costs in {unrecorded_path(path)} are not in the backup."
     return result
 
 
@@ -105,7 +112,7 @@ def replace_or_restore(path: Path, options: argparse.Namespace, session: Session
         session.confirm()
         _install(path, options, session, view, view.mark)
     done = "Replaced" if view.source is None else "Restored"
-    return f"{done}. {NEXT} Then enter the history it lacks."
+    return f"{done}. {NEXT} {HISTORY}"
 
 
 @dataclass(frozen=True)
@@ -128,17 +135,34 @@ def _inspect(path: Path, options: argparse.Namespace, clock: UtcClock, *, roll_b
             read_unrecorded_costs(path)
         except UnreadableLedgerError as error:
             # Once archived, it would keep opening spend from ever being entered.
-            raise RefusedError(f"{error}; look at it and move it away first") from error
-    [old_lines, old] = _old_ledger(path, clock, roll_back=roll_back)
-    copies = _readable_copies(path)
+            raise RefusedError(
+                f"{error}; note the costs in it, move it away and keep it, then include them in"
+                " opening-spend or other-cost"
+            ) from error
+    unknown = "unknown, so state it with --mark"
+    try:
+        [old_lines, old] = _old_ledger(path, clock, roll_back=roll_back)
+    except InterruptedWriteError as error:  # Only showing changes nothing.
+        [old_lines, old] = (f"Old ledger: {error}",), None
+        unknown = "not known until the write is rolled back"
+    [copies, unreadable] = _copies(path)
     name = getattr(options, "source", None)
     source = None if name is None else _source(path, name)
     lines = [f"New ledger: {path.resolve()}", f"UTC date: {today}", *old_lines]
     if options.command == "restore" and source is None:
         lines += ["It can be restored from:"] if copies else ["Nothing can be restored"]
         lines += [f"  {file.name}: {_facts(copy)}" for file, copy in copies.items()]
+        lines += [f"Cannot be restored from {line}" for line in unreadable]
     if source is not None:
         lines += [f"Restore from {name}: {_facts(source)}", *_differences(source, old)]
+        lines += [
+            f"WARNING: {file.name} has a later latest entry, {copy.latest_at}"
+            for file, copy in copies.items()
+            if copy.latest_at > source.latest_at
+        ]
+        if old is not None:
+            with open_copy(source, clock) as restored, open_copy(old, clock) as before:
+                lines += lost_lines(restored, before)
     elif options.command == "replace":
         lines.append("WARNING: the new ledger starts empty. Use restore to keep a history.")
     if old is not None and old.latest_at > (now := utc_text(clock.now())):
@@ -156,7 +180,7 @@ def _inspect(path: Path, options: argparse.Namespace, clock: UtcClock, *, roll_b
     for file_name, other in marks.items():
         if mark is not None and other is not mark:
             raise RefusedError(f"a ledger keeps its mark, and {file_name} is {other}, not {mark}")
-    lines.append(f"Mark: {mark or 'unknown, so state it with --mark'}")
+    lines.append(f"Mark: {mark or unknown}")
     if options.reason is not None:
         lines.append(f"New entry: {options.command}, because {options.reason!r}")
     return _View(tuple(lines), today, mark, source)
@@ -197,28 +221,30 @@ def _old_ledger(
     if not _had_ledger(path):
         return ("Old ledger: none",), None
     file = path if os.path.lexists(path) else archived_ledgers(path)[-1]
+    name = "Old ledger" if file == path else f"Old ledger, already archived as {file}"
     try:
-        if file != path:
+        if file == path:
+            with open_ledger(path, clock, read_only=not roll_back) as ledger:
+                copy = ledger.copy()
+        else:
             copy = read_copy(file)
-            return (f"Old ledger, already archived as {file}: {_facts(copy)}",), copy
-        with (
-            open_rolled_back(path, clock) if roll_back else open_ledger(path, clock, read_only=True)
-        ) as ledger:
-            copy = ledger.copy()
-            controls = control_lines(ledger)
-        return (f"Old ledger: {_facts(copy)}", *controls), copy
+        with open_copy(copy, clock) as ledger:
+            return (f"{name}: {_facts(copy)}", *control_lines(ledger)), copy
+    except InterruptedWriteError:
+        raise
     except UnreadableLedgerError as error:
         return (f"Old ledger, {file}: unreadable, because {error}",), None
 
 
-def _readable_copies(path: Path) -> dict[Path, LedgerCopy]:
-    copies = {}
+def _copies(path: Path) -> tuple[dict[Path, LedgerCopy], list[str]]:
+    """Every readable backup and archived ledger, and why each other one cannot be a source."""
+    copies, unreadable = {}, []
     for file in [*archived_ledgers(path), *backups(path)]:
         try:
             copies[file] = read_copy(file)
-        except UnreadableLedgerError:  # It cannot be a source, and shows no mark.
-            continue
-    return copies
+        except UnreadableLedgerError as error:
+            unreadable.append(f"{file.name}, because {error}")
+    return copies, unreadable
 
 
 def _source(path: Path, name: str) -> LedgerCopy:

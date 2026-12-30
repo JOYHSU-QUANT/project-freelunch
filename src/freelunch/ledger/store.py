@@ -206,7 +206,8 @@ def _errors_as(otherwise: type[LedgerError]) -> Iterator[None]:
             raise RejectedEntryError(str(error)) from error
         if code == sqlite3.SQLITE_READONLY_ROLLBACK:  # Only a read-only open can meet it.
             raise InterruptedWriteError(
-                "a write was interrupted; any command that writes rolls it back"
+                "a write was interrupted; any command that writes rolls it back, if that makes the"
+                " ledger readable"
             ) from error
         raise otherwise(str(error)) from error
     except UnicodeDecodeError as error:
@@ -241,7 +242,7 @@ class Ledger:
         self._connection.close()
 
     def copy(self) -> LedgerCopy:
-        """All of this ledger, even while another connection is writing to it."""
+        """All of this ledger, even while another connection is writing. Not inside `write`."""
         with _errors_as(UnreadableLedgerError):
             return _checked_copy(self._connection)
 
@@ -751,13 +752,15 @@ def create_ledger(path: Path, clock: UtcClock, mark: Mark, *, reason: str | None
 def restore_ledger(
     path: Path, clock: UtcClock, copy: LedgerCopy, *, source: str, reason: str
 ) -> str:
-    """Make a stopped and blocked ledger from a copy, at a path that must not exist yet.
+    """Make a stopped and blocked ledger from a copy, at a temporary path that must not exist.
 
     Returns the time of the entries it adds, which name the file `source` it came from.
     Only `admin` and tests call this. After a failure the file stays, and may lack those entries,
     so it must never get the ledger's final name.
     """
     check_new_file_name(path)
+    if TEMPORARY not in path.name:
+        raise InvalidLedgerNameError(f"{path.name!r} is not a temporary name")
     _create_file(path, copy.content)
     with _errors_as(LedgerWriteError):
         connection = _connect(path, "rw", BUSY_SECONDS)
@@ -792,6 +795,14 @@ def read_copy(path: Path) -> LedgerCopy:
     return copy
 
 
+def open_copy(copy: LedgerCopy, clock: UtcClock) -> Ledger:
+    """Open a copy in memory, where nothing can be written."""
+    connection = sqlite3.connect(":memory:", isolation_level=None)
+    connection.deserialize(copy.content)
+    connection.execute("PRAGMA query_only = ON")
+    return Ledger(connection, clock, copy.mark)
+
+
 def _check_copy_name(path: Path) -> None:
     if not is_copy_name(path):
         raise InvalidLedgerNameError(f"{path.name!r} is not a backup or an archived ledger")
@@ -800,13 +811,17 @@ def _check_copy_name(path: Path) -> None:
 def _snapshot(connection: sqlite3.Connection) -> bytes:
     """The whole file as of one moment, while other connections may be committing."""
     connection.execute("BEGIN")
-    # Reading takes the lock that keeps commits out. An empty file must stop here, because
-    # `serialize` would write to it.
-    if not connection.execute("SELECT 1 FROM sqlite_schema").fetchone():
-        raise UnreadableLedgerError("it is empty")
-    content = connection.serialize()
-    connection.execute("COMMIT")
-    return content
+    try:
+        # Reading takes the lock that keeps commits out. An empty file must stop here, because
+        # `serialize` would write to it.
+        if not connection.execute("SELECT 1 FROM sqlite_schema").fetchone():
+            raise UnreadableLedgerError("it is empty")
+        content = connection.serialize()
+        connection.execute("COMMIT")
+        return content
+    except BaseException:
+        connection.rollback()  # Does nothing if SQLite already ended the transaction.
+        raise
 
 
 def _verified_mark(connection: sqlite3.Connection) -> Mark:
@@ -826,6 +841,7 @@ def _verified_mark(connection: sqlite3.Connection) -> Mark:
     [damage] = connection.execute("PRAGMA integrity_check(1)").fetchone()
     if damage != "ok":
         raise UnreadableLedgerError(f"it is damaged: {damage!r}")
+    connection.execute(_SELECT).fetchall()  # Fails on text that is not valid UTF-8.
     for query, problem in _DAMAGE_CHECKS:
         if connection.execute(query).fetchone():
             raise UnreadableLedgerError(problem)
@@ -870,17 +886,13 @@ def open_ledger(
 ) -> Ledger:
     """Open an existing ledger of either mark. A run uses `open_ledger_for_model` instead."""
     require_ledger(path)
+    if not read_only and os.path.lexists(companion_paths(path)[0]):
+        try:
+            _open(path, "ro", busy_seconds, connection_type)[0].close()
+        except InterruptedWriteError:
+            _check_rollback(path)
     [connection, copy] = _open(path, "ro" if read_only else "rw", busy_seconds, connection_type)
     return Ledger(connection, clock, copy.mark)
-
-
-def open_rolled_back(path: Path, clock: UtcClock) -> Ledger:
-    """Open a ledger, undoing an interrupted write only if that makes the ledger readable."""
-    try:
-        return open_ledger(path, clock, read_only=True)
-    except InterruptedWriteError:
-        _check_rollback(path)
-        return open_ledger(path, clock)
 
 
 def _check_rollback(path: Path) -> None:
@@ -892,7 +904,8 @@ def _check_rollback(path: Path) -> None:
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=prefix) as folder:
         copy = Path(folder) / path.name
         shutil.copyfile(path, copy)
-        shutil.copyfile(companion_paths(path)[0], companion_paths(copy)[0])
+        with contextlib.suppress(FileNotFoundError):  # Another command just undid the write.
+            shutil.copyfile(companion_paths(path)[0], companion_paths(copy)[0])
         [connection, _] = _open(copy, "rw", BUSY_SECONDS, sqlite3.Connection)
         connection.close()
 

@@ -44,12 +44,17 @@ class Session:
             raise RefusedError("nothing was written, because the answer was not yes")
 
 
+def printable(text: str) -> str:
+    """Text from a file or a file name could otherwise move the cursor or hide a warning."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
+
+
 def show(*lines: str) -> None:
     # Redirected output may use an encoding that lacks a character of a path or reason.
     # Without any output, `sys.stdout` is None and `print` does nothing.
     encoding = getattr(sys.stdout, "encoding", "utf-8")
     for line in lines:
-        print(line.encode(encoding, "backslashreplace").decode(encoding), flush=True)
+        print(printable(line).encode(encoding, "backslashreplace").decode(encoding), flush=True)
 
 
 def only_shown(*names: str) -> RefusedError:

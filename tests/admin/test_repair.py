@@ -424,7 +424,7 @@ def test_a_cost_too_large_to_store_is_settled_by_hand(calls: Path, human: Human)
         (_settle("a", "0.00001", "--line", "3"), "run backup, then restore from that backup"),
         (_settle("z", "0.00001", "--line", "3"), "run backup, then restore from that backup"),
         (_settle("z", "0.00001", "--line", "5"), "if no call fits the line, run backup, then"),
-        (_settle("z", "0.00001"), "the ledger has no call 'z'\n"),
+        (_settle("z", "0.00001"), "the ledger has no call 'z'; if a restore left it out"),
     ],
 )
 def test_a_line_or_call_that_does_not_fit_is_refused(

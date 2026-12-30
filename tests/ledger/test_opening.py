@@ -29,7 +29,7 @@ from freelunch.ledger import (
     temporary_path,
 )
 from tests.conftest import START, ControlledClock
-from tests.ledger.conftest import crash_during_a_write, raw
+from tests.ledger.conftest import change_protected, crash_during_a_write, raw
 from tests.worker import CRASH, exit_code, start_worker
 
 
@@ -265,20 +265,6 @@ def test_the_mark_of_an_open_ledger_cannot_be_changed(ledger: Ledger) -> None:
         ledger.mark = Mark.LIVE  # type: ignore[misc]
 
 
-def _change_protected(connection: sqlite3.Connection, table: str, *statements: str) -> None:
-    """Change a protected table, then put its triggers back so only the rows differ."""
-    triggers = connection.execute(
-        "SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ?", (table,)
-    ).fetchall()
-    connection.execute("PRAGMA ignore_check_constraints = ON")
-    for name, _ in triggers:
-        connection.execute(f"DROP TRIGGER {name}")
-    for statement in statements:
-        connection.execute(statement)
-    for _, sql in triggers:
-        connection.execute(sql)
-
-
 @pytest.mark.parametrize(
     ("statement", "message"),
     [
@@ -295,7 +281,7 @@ def test_wrong_metadata_makes_the_ledger_unreadable(
     path: Path, clock: ControlledClock, statement: str, message: str
 ) -> None:
     with raw(path) as connection:
-        _change_protected(connection, "metadata", statement)
+        change_protected(connection, "metadata", statement)
     with pytest.raises(UnreadableLedgerError, match=message):
         open_ledger(path, clock)
 
@@ -360,7 +346,7 @@ def test_missing_or_impossible_rows_make_the_ledger_unreadable(
     used: Path, clock: ControlledClock, table: str, statement: str, message: str, read_only: bool
 ) -> None:
     with raw(used) as connection:
-        _change_protected(connection, table, statement)
+        change_protected(connection, table, statement)
     with pytest.raises(UnreadableLedgerError, match=message):
         open_ledger(used, clock, read_only=read_only)
 
@@ -417,7 +403,7 @@ def test_a_missing_first_entry_makes_the_ledger_unreadable(
     path: Path, clock: ControlledClock
 ) -> None:
     with raw(path) as connection:
-        _change_protected(connection, "entries", "DELETE FROM entries")
+        change_protected(connection, "entries", "DELETE FROM entries")
     with pytest.raises(UnreadableLedgerError, match="no create entry"):
         open_ledger(path, clock)
 
@@ -569,6 +555,22 @@ def test_a_failed_rollback_is_a_write_error(path: Path, clock: ControlledClock) 
             raise RuntimeError("the caller failed first")
     with open_ledger(path, clock) as ledger:
         assert len(ledger.entries()) == 3
+
+
+def test_an_interrupted_write_that_another_program_undoes_first_is_no_error(
+    path: Path, clock: ControlledClock
+) -> None:
+    class OvertakenConnection(sqlite3.Connection):
+        def close(self) -> None:
+            super().close()
+            with raw(path) as other:
+                other.execute("BEGIN IMMEDIATE")
+
+    before = path.read_bytes()
+    assert exit_code(start_worker(crash_during_a_write, str(path), START)) == CRASH
+    with open_ledger(path, clock, connection_type=OvertakenConnection) as ledger:
+        assert len(ledger.entries()) == 3
+    assert path.read_bytes() == before
 
 
 def test_the_clock_is_read_only_with_the_write_lock(path: Path) -> None:

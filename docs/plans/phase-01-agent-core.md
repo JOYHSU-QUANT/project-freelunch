@@ -143,7 +143,7 @@ flowchart LR
 | 3c | Backup | `admin backup` makes a complete copy, even during a run, and never overwrites one. |
 | 3c | Restore source | A backup with another mark or schema version is refused. |
 | 3c | Restore confirmation | `admin` shows the creation time, latest entry time, and entry count of the backup and the old ledger. |
-| 3c | Restore warning | If the creation time, latest entry time, or entry count differs, a warning before `yes` names each difference. |
+| 3c | Restore warning | If the creation time, latest entry time, or entry count differs, a warning before `yes` names each difference and lists the money entries that would be lost. |
 | 3c | Install check | A companion file at a final name refuses a replace or restore before the move. |
 | 3c | Archive order | An interrupted or failed archive leaves no ledger at the final name. |
 | 3c | Archived journal | An archived ledger that may need a journal beside it or separated from it is unreadable, needs a stated mark, and is refused as a restore source. Older archives and one whose journal holds no write stay usable. |
@@ -155,10 +155,11 @@ flowchart LR
 | 3c | Interrupted replacement | Create refuses while archived files exist, and repeating the command keeps the mark. |
 | 3c | Interrupted restore | A repeated command shows every archived unrecorded-cost file, grouped by reservation month. |
 | 3c | Archived damaged lines | Opening spend is refused until each one archived this month has a stated day and cost. |
-| 3c | Total below archived costs | A warning shows before `yes`. |
-| 3c | Archived calls | Opening spend marks an archived cost whose call the ledger has as open or settled. |
+| 3c | Archived costs left out | A warning shows before `yes`, also when counted calls cancel out the entered total. |
+| 3c | Archived calls | Opening spend marks an archived cost whose call the ledger has as open or settled, and a line that an entry handled. |
+| 3c | Earlier months | Opening spend lists open calls of earlier months, and what was already entered for each earlier month with archived costs. |
 | 3c | Unknown call | A repair and `settle` refuse its line, and restoring a new backup brings its cost to opening spend. |
-| 3c | Evidence | No file beside an unreadable ledger is changed or deleted. |
+| 3c | Evidence | No command changes or deletes an unreadable ledger or a file beside it, except to archive them. |
 | 3c | Restored backup | Opening spend from before the latest restore does not allow resume or lift. |
 | 4 | Full path | A fake-model run completes and logs rejection reasons. |
 | 4 | Startup | A second active run, stop, block, or unrecorded costs prevent both recovery and a run, while leftover temporary and archive files do not. |

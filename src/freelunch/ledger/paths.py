@@ -139,7 +139,7 @@ def journals_of(copy: Path) -> list[Path]:
         if owner == file or not os.path.lexists(file) or os.path.lexists(owner):
             continue
         earlier = [other for other in ledgers if owner == ledger or other.name < owner.name]
-        if not earlier or earlier[-1] == copy:  # Without an earlier one, it may be any ledger's.
+        if earlier[-1:] == [copy]:
             journals.append(file)
     return journals
 
@@ -153,11 +153,12 @@ def is_copy_name(path: Path) -> bool:
     return False
 
 
-def archived_month(file: Path) -> str | None:
-    """The UTC month (`YYYY-MM`) an archived file was archived in, if its name has a valid time."""
+def archived_at(file: Path) -> str | None:
+    """When an archived file was archived, in the ledger's time format, if its name says so."""
     [_, _, rest] = file.name.partition(ARCHIVE)
-    timestamp = TIMESTAMP.match(rest)
-    return f"{rest[:4]}-{rest[4:6]}" if timestamp else None
+    if not TIMESTAMP.match(rest):
+        return None
+    return f"{rest[:4]}-{rest[4:6]}-{rest[6:11]}:{rest[11:13]}:{rest[13:15]}.{rest[15:22]}"
 
 
 def _starting_with(ledger: Path, label: str) -> list[Path]:

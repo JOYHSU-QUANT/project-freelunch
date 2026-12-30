@@ -33,10 +33,11 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Show first | A command run without its amounts or other inputs shows what it would use, including the UTC date, and exits without writing. A repair has no inputs and always needs a terminal. It shows every line, then asks, or exits if a line needs a human. A backup has no inputs and writes at once. |
 | Confirmation | Except for stop and backup, `admin` shows the entry and the UTC date, and for opening spend each amount before and after it was raised, then writes only if the human types exactly `yes`. |
 | No confirmation | Any other answer, an interrupt, or the end of input writes nothing and exits with an error. |
-| Shown controls | Except for a stop with its reason, `admin` also shows, for an existing ledger, every stop since the last resume and every block since the last lift, with each overrun's call and amounts, because one resume or lift ends them all. |
+| Shown controls | Except for a stop with its reason and a backup, `admin` also shows, for an existing ledger, every stop since the last resume and every block since the last lift, with each overrun's call and amounts, because one resume or lift ends them all. |
 | Unchanged state | After the confirmation, `admin` reads the state again under its locks and writes only if everything it showed, including the UTC date, is still the same. Create, replace, and restore hold their locks from the start instead, and check the date again. |
 | Exit status | It is 0 only if the command wrote what it was asked to, so a stop without a reason never looks like a success. |
 | Reason text | `admin` escapes what is not valid text, such as undecodable bytes on Linux, so it never prevents a stop. |
+| Shown text | `admin` escapes every character that is not printable, so text from a damaged file cannot hide or forge a line. |
 | Terminal | Except for stop and backup, `admin` refuses to write unless stdin and stdout are an interactive terminal, which guards against piped input by mistake. |
 | Terminal limit | A pseudo-terminal, or `NUL` on Windows, gets past the check, so [process isolation](#process-isolation) is the real boundary. |
 | Terminal in tests | Tests replace the check only through a parameter of the Python entry function, never through an environment variable, argument, or config value. |
