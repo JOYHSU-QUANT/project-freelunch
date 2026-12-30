@@ -56,7 +56,7 @@ def test_every_kind_of_entry_stores_what_it_was_given(ledger: Ledger) -> None:
         writer.reserve("a", 10)
         settlement = writer.settle("a", 12, line=LINE, reason="found later")
         cost = writer.other_cost(9, ["2026-12"], reason="domain", conversion="EUR 8, ECB")
-        writer.income(5, ["2026-12"], reason="sale", conversion="EUR 4, ECB")
+        writer.income(5, "2026-12", reason="sale", conversion="EUR 4, ECB")
         writer.refund(cost, 4, reason="returned", conversion="EUR 3, ECB")
         writer.credit_purchase(100, reason="credit", conversion="EUR 90, ECB")
         writer.correct(settlement, 9, line=LINE, reason="typo")
@@ -325,11 +325,32 @@ def test_a_corrected_settlement_above_its_reservation_also_blocks(
 
 def test_income_can_be_refunded_and_corrected(ledger: Ledger) -> None:
     with ledger.write() as writer:
-        income = writer.income(100, QUARTER)
+        income = writer.income(100, "2026-11")
         refund = writer.refund(income, 50)
         correction = writer.correct(income, 101)
-    assert ledger.months(refund) == {"2026-10": 18, "2026-11": 16, "2026-12": 16}
-    assert ledger.months(correction) == {"2026-10": 0, "2026-11": 1, "2026-12": 0}
+    assert ledger.months(refund) == {"2026-11": 50}
+    assert ledger.months(correction) == {"2026-11": 1}
+
+
+def test_income_cannot_count_in_a_later_month(ledger: Ledger) -> None:
+    with ledger.write() as writer:
+        writer.income(5, "2026-12")
+    with pytest.raises(RejectedEntryError, match="2027-01"), ledger.write() as writer:
+        writer.income(5, "2027-01")
+
+
+def test_a_preview_equals_what_is_then_stored(ledger: Ledger) -> None:
+    cost = _cost(ledger, 100, QUARTER)
+    _correct(ledger, cost, 71)
+    part = QUARTER[1:]
+    with ledger.write() as writer:
+        previews = [ledger.refund_months(cost, 20), ledger.refund_months(cost, 15, part)]
+        refunds = [writer.refund(cost, 20), writer.refund(cost, 15, months=part)]
+        assert [ledger.months(refund) for refund in refunds] == previews
+        for original in (cost, *refunds):
+            preview = ledger.correction_months(original, 50)
+            assert ledger.months(writer.correct(original, 50)) == preview
+            assert ledger.counted_months(original) == _counted(ledger, original)
 
 
 @pytest.mark.parametrize("target", ["stop", "correction", "missing"])
@@ -508,7 +529,7 @@ def test_counted_spending_has_only_opening_spend_besides_calls(
         writer.opening_spend(70, 5)
         writer.opening_spend(3, 1)
         writer.correct(writer.other_cost(1000, ["2026-12"]), 2000)
-        writer.income(1000, ["2026-12"])
+        writer.income(1000, "2026-12")
         writer.credit_purchase(1000)
     assert ledger.counted_for_opening_spend("2026-12-24") == Spending(73, 6)
     assert ledger.counted_for_opening_spend("2026-12-25") == Spending(73, 0)

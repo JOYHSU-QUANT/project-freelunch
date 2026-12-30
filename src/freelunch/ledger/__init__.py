@@ -12,6 +12,7 @@ from freelunch.ledger.errors import (
     RejectedEntryError,
     UnreadableLedgerError,
 )
+from freelunch.ledger.money import split_evenly
 from freelunch.ledger.paths import (
     archived_files,
     companion_paths,
@@ -28,6 +29,7 @@ from freelunch.ledger.store import (
     Spending,
     UnrecordedLine,
     Writer,
+    check_received_month,
     create_ledger,
     open_ledger,
     open_ledger_for_model,
@@ -61,6 +63,7 @@ __all__ = [
     "UnrecordedLine",
     "Writer",
     "archived_files",
+    "check_received_month",
     "companion_paths",
     "create_ledger",
     "has_unrecorded_costs",
@@ -69,6 +72,7 @@ __all__ = [
     "open_ledger_for_model",
     "require_ledger",
     "save_unrecorded_cost",
+    "split_evenly",
     "temporary_files",
     "temporary_path",
     "unrecorded_path",

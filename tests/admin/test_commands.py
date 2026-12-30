@@ -29,14 +29,25 @@ CONFIRMED = {
     "resume": ("resume", "main", "--reason", "checked"),
     "block": ("block", "main", "--reason", "checked"),
     "lift": ("lift", "main", "--reason", "checked"),
+    "other-cost": (
+        *("other-cost", "main", "--amount-usd", "1", "--month", "2026-12"),
+        *("--reason", "checked"),
+    ),
+    "income": ("income", "main", "--amount-usd", "1", "--month", "2026-12", "--reason", "checked"),
+    "refund": ("refund", "main", "--original", "5", "--amount-usd", "1", "--reason", "checked"),
+    "credit-purchase": ("credit-purchase", "main", "--amount-usd", "1", "--reason", "checked"),
+    "correct": ("correct", "main", "--original", "5", "--amount-usd", "1", "--reason", "checked"),
 }
+KINDS = {"correct": Kind.CORRECTION}  # The others are named after their command.
 STOP = ("stop", "main", "--reason", "emergency")
 
 
 @pytest.fixture
 def ready(path: Path, human: Human) -> Path:
-    """A ledger whose opening spend is recorded, so every command can write to it."""
+    """A ledger with opening spend and a cost as entry 5, so every command can write to it."""
     assert human.run(*ZERO_SPENDING) == 0
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        writer.other_cost(3_000_000, ["2026-12"])
     human.prompts = 0
     return path
 
@@ -65,7 +76,7 @@ def test_a_confirmed_command_writes_one_entry(
     assert human.run(*CONFIRMED[command]) == 0
     after = entries(ready, human.clock)
     assert after[:-1] == before
-    assert after[-1].kind == command.replace("-", "_")
+    assert after[-1].kind == KINDS.get(command, command.replace("-", "_"))
     output = capsys.readouterr().out
     assert str(ready.resolve()) in output
     assert "UTC date: 2026-12-24" in output
@@ -160,6 +171,15 @@ def test_a_command_checks_the_real_terminal_unless_told_otherwise(
     assert "interactive terminal" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(("answer", "status"), [("no", 1), ("yes", 0)])
+def test_a_command_reads_the_answer_from_the_terminal(
+    ready: Path, clock: ControlledClock, monkeypatch: pytest.MonkeyPatch, answer: str, status: int
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO(f"{answer}\n"))
+    assert main(CONFIRMED["resume"], clock, interactive=lambda: True) == status
+    assert (entries(ready, clock)[-1].kind is Kind.RESUME) is (status == 0)
+
+
 @pytest.mark.parametrize("command", ["create", *CONFIRMED])
 def test_without_a_terminal_nothing_is_asked_or_written(
     ready: Path, human: Human, command: str, capsys: pytest.CaptureFixture[str]
@@ -184,6 +204,11 @@ def test_without_a_terminal_nothing_is_asked_or_written(
         (("opening-spend", "main"), "--month-total-usd and --day-total-usd"),
         (("opening-spend", "main", "--day-total-usd", "1"), "--month-total-usd and"),
         (("opening-spend", "main", "--month-total-usd", "1"), "--month-total-usd and"),
+        (("other-cost", "main"), "--amount-usd and --month and --reason"),
+        (("income", "main"), "--amount-usd and --month and --reason"),
+        (("credit-purchase", "main"), "--amount-usd and --reason"),
+        (("refund", "main"), "--original and --amount-usd and --reason"),
+        (("correct", "main"), "--original and --amount-usd and --reason"),
     ],
 )
 def test_a_command_without_its_options_shows_the_state_and_writes_nothing(
@@ -286,14 +311,13 @@ def test_no_two_admin_commands_write_at_once(ready: Path, human: Human, command:
     assert human.run(*CONFIRMED[command]) == 0
 
 
-@pytest.mark.parametrize(
-    ("command", "status"), [("opening-spend", 1), ("resume", 1), ("lift", 1), ("block", 0)]
-)
-def test_only_a_block_can_be_confirmed_during_a_run(
-    ready: Path, human: Human, command: str, status: int
+@pytest.mark.parametrize("command", CONFIRMED)
+def test_only_opening_spend_resume_and_lift_need_the_run_lock(
+    ready: Path, human: Human, command: str
 ) -> None:
     with run_lock(ready):
-        assert human.run(*CONFIRMED[command]) == status
+        refused = command in ("opening-spend", "resume", "lift")
+        assert human.run(*CONFIRMED[command]) == refused
         with commands._admin_lock(ready):  # A refusal released it.
             pass
 
@@ -308,6 +332,23 @@ def test_stop_writes_at_once_without_a_terminal_or_a_prompt(
     latest = entries(path, clock)[-1]
     assert (latest.kind, latest.reason) == (Kind.STOP, "emergency")
     assert str(path.resolve()) in capsys.readouterr().out
+
+
+def test_a_stop_during_a_creation_says_what_is_running(
+    human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    human.at_prompt = lambda: main(STOP, human.clock)
+    assert human.run("create", "main", "--mark", "test") == 0
+    assert "stop refused: another admin command is running" in capsys.readouterr().err
+
+
+def test_a_stop_after_a_refused_creation_says_that_there_is_no_ledger(
+    human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    human.answer = "no"
+    assert human.run("create", "main", "--mark", "test") == 1
+    assert main(STOP, human.clock) == 1
+    assert "stop refused: there is no ledger" in capsys.readouterr().err
 
 
 class ClosedPipe(io.StringIO):
@@ -422,6 +463,17 @@ def test_resume_and_lift_need_opening_spend_first(
     assert "need opening spend" in capsys.readouterr().err
 
 
+def test_a_stored_reason_is_shown_without_control_characters(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert human.run("block", "main", "--reason", "\x1b[2Jhidden") == 0
+    capsys.readouterr()
+    human.run("lift", "main")
+    output = capsys.readouterr().out
+    assert "\\x1b[2Jhidden" in output
+    assert "\x1b" not in output
+
+
 def test_a_reason_is_shown_without_control_characters(
     path: Path, human: Human, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -529,7 +581,7 @@ def test_an_interrupted_write_stops_only_commands_that_just_show(
     assert human.run(command, "main") == 1
     assert "any command that writes rolls it back" in capsys.readouterr().err
     assert human.run(*CONFIRMED.get(command, STOP)) == 0
-    assert len(entries(ready, human.clock)) == 5
+    assert len(entries(ready, human.clock)) == 6
 
 
 def test_a_damaged_ledger_is_refused(

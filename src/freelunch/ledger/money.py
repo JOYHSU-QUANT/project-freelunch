@@ -1,6 +1,6 @@
 """Splitting integer micro-USD over months without losing any."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from freelunch.ledger.errors import RejectedEntryError
 
@@ -28,3 +28,7 @@ def split(total: int, weights: Mapping[str, int]) -> dict[str, int]:
     for month in [month for month in months if weights[month]][:leftover]:
         shares[month] += 1
     return shares
+
+
+def split_evenly(total: int, months: Iterable[str]) -> dict[str, int]:
+    return split(total, dict.fromkeys(months, 1))
