@@ -564,6 +564,9 @@ def test_opening_spend_lists_open_calls_to_settle_first(
     assert warning in output
     assert "Open call 'a'" in output
     assert "Open call 'b'" not in output
+    human.clock.set("2027-01-01T00:00:00Z")  # Now the call counts in an earlier month.
+    assert human.run(*ZERO_SPENDING) == 0
+    assert warning not in capsys.readouterr().out
 
 
 def test_opening_spend_is_refused_while_not_stopped(

@@ -108,7 +108,7 @@ def _plan_opening_spend(
         f"Already counted this month: {usd(counted.month_micro_usd)}",
         f"Already counted today: {usd(counted.day_micro_usd)}",
     ]
-    open_calls = ledger.open_calls()
+    open_calls = [call for call in ledger.open_calls() if call.reserved_at[:7] == today[:7]]
     if open_calls:
         lines += [
             "WARNING: these calls are open and count as their reservations. If you know what one"

@@ -158,7 +158,7 @@ flowchart TD
 |---|---|
 | Preconditions | Take the run lock again and require an active stop. |
 | Unrecorded costs | Refuse opening spend while the ledger's unrecorded-cost file exists, because its calls count as their reservations until `admin repair`, which can lower them. |
-| Open calls | List them with a warning to settle any with a known cost first, because opening spend subtracts their reservations. |
+| Open calls | List those of the current UTC month with a warning to settle any with a known cost first, because opening spend subtracts their reservations. |
 | Test ledger totals | Enter 0 for both, or a chosen amount to test a limit, because a fake model has no provider. |
 | Archived files | Until `admin` can show their costs, it refuses opening spend while any archived file for the name exists. |
 | Archived costs | Show every archived unrecorded-cost file, grouped by reservation month. |

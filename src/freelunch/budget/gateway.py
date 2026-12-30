@@ -3,7 +3,6 @@
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal
@@ -270,12 +269,13 @@ class Gateway:
         return None
 
     def _save(self, cost: UnrecordedCost, settlement_error: BaseException) -> None:
+        [dollars, rest] = divmod(cost.micro_usd, 1_000_000)
         try:
             self._save_cost(self._path, cost)
         except BaseException as error:  # Even an interrupt must not hide the cost.
             raise UnsavedCostError(
                 f"call {cost.call_id}, reserved at {cost.reserved_at}, cost"
-                f" {Decimal(cost.micro_usd).scaleb(-6):f} USD, which could not be settled"
+                f" {dollars}.{rest:06} USD, which could not be settled"
                 f" ({_described(settlement_error)}) or saved ({_described(error)});"
                 " settle it with freelunch.admin settle before the next run"
             ) from error

@@ -245,8 +245,9 @@ def test_a_file_that_cannot_be_removed_is_reported_and_the_repair_can_be_repeate
 ) -> None:
     def fail(path: Path) -> None:
         assert len(_new(calls, human)) == 1  # It is removed only after the settlement.
-        with pytest.raises(LockHeldError), run_lock(calls):
-            pass
+        for lock in (run_lock, commands._admin_lock):
+            with pytest.raises(LockHeldError), lock(calls):
+                pass
         raise PermissionError(13, "in use")
 
     _save(calls, "a", 12)
