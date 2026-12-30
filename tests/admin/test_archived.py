@@ -201,6 +201,33 @@ def test_opening_spend_before_an_archived_call_does_not_hold_its_cost(
         assert "WARNING" not in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("archive", "first", "warned"),
+    [
+        ("main.db.archive-20261224T050000000000Z", START, True),
+        ("main.db.archive-20261224T050000000000Z", "2026-12-24T05:00:00.000000Z", False),
+        ("main.db.archive-old", "2026-12-24T05:00:00.000000Z", True),  # Archived at any time.
+    ],
+)
+def test_a_stated_day_counts_as_the_latest_time_that_the_call_can_have(
+    path: Path,
+    human: Human,
+    capsys: pytest.CaptureFixture[str],
+    archive: str,
+    first: str,
+    warned: bool,
+) -> None:
+    human.clock.set(first)
+    assert human.run(*_spend("0.0001", "0.0001")) == 0
+    file = _archive(path, archive)
+    file.write_bytes(b"cut off\n")
+    human.clock.set("2026-12-24T06:00:00.000000Z")
+    capsys.readouterr()
+    line = f"{file.name}:1:2026-12-24:0.00005"
+    assert human.run(*_spend("0.0001", "0.0001", line)) == 0
+    assert capsys.readouterr().out.count("WARNING: opening spend") == (2 if warned else 0)
+
+
 def test_earlier_opening_spend_of_the_month_does_not_hold_a_cost_for_the_day(
     path: Path, human: Human, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -12,6 +12,7 @@ from freelunch.admin.console import admin_lock
 from freelunch.ledger import (
     Kind,
     Mark,
+    Spending,
     UnrecordedCost,
     create_ledger,
     ledger_path,
@@ -288,10 +289,9 @@ def test_a_cost_file_that_opening_spend_could_not_read_is_not_archived(
     path.with_name("main.db.unrecorded").mkdir()
     assert human.run(*REPLACE) == 1
     assert human.prompts == 0
-    assert (
-        "not a regular file; note the costs in it, move it away and keep it"
-        in capsys.readouterr().err
-    )
+    error = capsys.readouterr().err
+    assert "not a regular file; note the costs in it, move it away and keep it" in error
+    assert "but use settle for a call that is open in the ledger" in error
     assert _files() == ["main.db", "main.db.unrecorded"]
 
 
@@ -743,8 +743,33 @@ def test_a_restore_warns_about_a_copy_with_a_later_entry(
     human.answer = "no"
     capsys.readouterr()
     assert human.run(*_restore()) == 1
-    warning = f"WARNING: main.db.backup-{LATER_ATTEMPT} has a later entry, {LATER}. To keep more"
+    warning = f"WARNING: main.db.backup-{LATER_ATTEMPT} has a later entry, {LATER}, and 4 entries."
     assert warning in capsys.readouterr().out
+
+
+def test_lost_corrections_and_costs_entered_as_the_text_says_count_once(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    open_for_calls(path, human.clock)
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        writer.reserve("a", 9)
+        settled = writer.settle("a", 5)
+    assert human.run("backup", "main") == 0
+    correct = ("correct", "main", "--original", str(settled), "--amount-usd", "0.000008")
+    assert human.run(*correct, "--reason", "checked") == 0
+    human.clock.advance(seconds=1)
+    source = next(path.parent.glob("*.backup-*")).name
+    capsys.readouterr()
+    assert human.run(*_restore(source)) == 0
+    output = capsys.readouterr().out
+    assert "Before opening-spend, re-enter the corrections it lacks of entries it has" in output
+    assert "Include the model costs of this month in opening-spend, also for a test" in output
+    assert "but use settle for a call that is open in it." in output
+    assert human.run(*correct, "--reason", "checked") == 0
+    totals = ("--month-total-usd", "0.000008", "--day-total-usd", "0.000008")
+    assert human.run("opening-spend", "main", *totals) == 0
+    with open_ledger(path, human.clock) as ledger:
+        assert ledger.counted_for_limits(START[:10]) == Spending(8, 8)
 
 
 def test_text_from_a_damaged_ledger_cannot_control_the_terminal(

@@ -22,7 +22,7 @@ from freelunch.ledger import (
 
 @dataclass(frozen=True)
 class ArchivedCost:
-    """`reserved_at` is only a UTC day if a human stated it."""
+    """If a human stated only the day, `reserved_at` is the latest time that the call can have."""
 
     reserved_at: str
     micro_usd: int
@@ -78,8 +78,11 @@ def archived_spending(
             elif name in explained:
                 line = explained.pop(name)
                 text += f", stated as {usd(line.micro_usd)} on {line.day}"
+                latest = f"{line.day}T23:59:59.999999Z"
+                if archived_time and archived_time.startswith(line.day):
+                    latest = archived_time
                 months[line.day[:7]].append(
-                    ArchivedCost(line.day, line.micro_usd, text, missing=True)
+                    ArchivedCost(latest, line.micro_usd, text, missing=True)
                 )
             else:
                 damaged.append(text)

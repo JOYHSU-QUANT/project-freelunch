@@ -47,10 +47,11 @@ from freelunch.state import run_lock
 
 NEXT = "It is stopped and blocked. Next: opening-spend, then resume and lift."
 HISTORY = (
-    "Include the model costs of this month in opening-spend, also for a test ledger. Then enter"
-    " each other cost, income, refund, credit purchase, and correction it lacks, and what it lacks"
-    " of the model costs of earlier months with other-cost, but use settle for a call that is open"
-    " in it."
+    "Before opening-spend, re-enter the corrections it lacks of entries it has, and settle each"
+    " open call whose cost you know. Include the model costs of this month in opening-spend, also"
+    " for a test ledger, and count each call once. Then enter each other cost, income, refund, and"
+    " credit purchase it lacks, and what it lacks of the model costs of earlier months with"
+    " other-cost, but use settle for a call that is open in it."
 )
 AGAIN = "run the command again, which keeps the files archived so far"
 NEEDED = {"replace": ("reason",), "restore": ("source", "reason")}
@@ -165,8 +166,8 @@ def _inspect(path: Path, options: argparse.Namespace, clock: UtcClock, *, roll_b
         else:
             lines += _differences(source, old)
         lines += [
-            f"WARNING: {file.name} has a later entry, {copy.latest_at}. To keep more history,"
-            " answer no and restore from it."
+            f"WARNING: {file.name} has a later entry, {copy.latest_at}, and {copy.entry_count}"
+            " entries. If its history is the one to keep, answer no and restore from it."
             for file, copy in copies.items()
             if copy.latest_at > source.latest_at
         ]
