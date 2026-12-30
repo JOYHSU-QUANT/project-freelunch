@@ -622,7 +622,10 @@ def test_lowering_a_call_that_opening_spend_left_out_warns(
     if change == "correct":
         arguments = ("correct", "main", "--original", "5", *arguments[4:])
     assert human.run(*arguments) == 0
-    assert (WARNING in capsys.readouterr().out) is warned
+    output = capsys.readouterr().out
+    assert (WARNING in output) is warned
+    lowered_by = "0.000090" if change == "settle an open call" else "0.000089"
+    assert (f"up to {lowered_by} uncounted" in output) is warned
 
 
 @pytest.mark.parametrize(
