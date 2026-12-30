@@ -313,6 +313,21 @@ def test_the_correction_of_a_converted_amount_needs_a_conversion_unless_it_is_ze
     assert human.run(*_correct(income, "0")) == 0
 
 
+def test_a_corrected_conversion_replaces_the_original_one(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str], cost: int
+) -> None:
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        writer.correct(cost, 90, conversion="EUR 80, ECB")
+        writer.correct(cost, 70, conversion="EUR 60, ECB")
+        writer.correct(cost, 0)
+    human.run("refund", "main")
+    assert "converted from 'EUR 60, ECB': 0.000000" in capsys.readouterr().out
+    assert _refused(human, *_correct(cost, "0.00005"))
+    assert "needs --conversion" in capsys.readouterr().err
+    assert human.run(*_refund(cost, "0.00001")) == 0
+    assert "although the original has one" in capsys.readouterr().out
+
+
 def test_a_correction_that_changes_nothing_is_refused(
     human: Human, capsys: pytest.CaptureFixture[str], cost: int
 ) -> None:

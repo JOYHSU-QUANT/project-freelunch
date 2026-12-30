@@ -2,7 +2,7 @@
 
 import argparse
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
@@ -207,6 +207,16 @@ REFUNDABLE = (Kind.SETTLEMENT, Kind.OTHER_COST, Kind.INCOME)
 CORRECTABLE = (*REFUNDABLE, Kind.REFUND)
 
 
+def _entries(ledger: Ledger) -> list[Entry]:
+    """Every entry, each with the conversion of its latest correction that has one."""
+    entries = ledger.entries()
+    for entry in entries:
+        if entry.kind is Kind.CORRECTION and entry.original_id and entry.conversion:
+            index = entry.original_id - 1  # The IDs have no gaps.
+            entries[index] = replace(entries[index], conversion=entry.conversion)
+    return entries
+
+
 def _totals(entries: list[Entry]) -> dict[int, int]:
     """What each entry with an amount counts for with its corrections, by its ID."""
     totals: dict[int, int] = {}
@@ -272,7 +282,7 @@ def _choices(entries: list[Entry], kinds: tuple[Kind, ...]) -> list[str]:
 
 def _plan_refund(path: Path, ledger: Ledger, today: str, options: argparse.Namespace) -> Plan:
     lines = describe(path, ledger, today)
-    entries = ledger.entries()
+    entries = _entries(ledger)
     if options.original is None:
         return Plan((*lines, *_choices(entries, REFUNDABLE)))
     original = _original(entries, options.original, REFUNDABLE, "refunded")
@@ -321,7 +331,7 @@ def _refunded_months(counted: dict[str, int], options: argparse.Namespace) -> li
 
 def _plan_correction(path: Path, ledger: Ledger, today: str, options: argparse.Namespace) -> Plan:
     lines = describe(path, ledger, today)
-    entries = ledger.entries()
+    entries = _entries(ledger)
     if options.original is None:
         return Plan((*lines, *_choices(entries, CORRECTABLE)))
     original = _original(entries, options.original, CORRECTABLE, "corrected")

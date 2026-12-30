@@ -140,7 +140,7 @@ flowchart LR
 | 3c | Backup | `admin backup` makes a complete copy, even during a run. |
 | 3c | Restore source | A backup with another mark or schema version is refused. |
 | 3c | Restore confirmation | `admin` shows the creation time, latest entry time, and entry count of the backup and the old ledger. |
-| 3c | Restore warning | A backup created at another time than the old ledger, or with later entries, shows a warning before `yes`. |
+| 3c | Restore warning | If the creation time, latest entry time, or entry count differs, a warning before `yes` names each difference. |
 | 3c | Install check | A companion file at a final name refuses a replace or restore before the move. |
 | 3c | Archive order | An interrupted or failed archive leaves no ledger at the final name. |
 | 3c | Archived journal | An archived ledger whose journal was archived beside it or separated from it is unreadable, needs a stated mark, and is refused as a restore source. |

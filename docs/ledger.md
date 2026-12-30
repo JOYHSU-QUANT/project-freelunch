@@ -48,6 +48,7 @@ for modules, model calls, and errors.
 | Refunded months | When the original counts in several months, `admin` requires the months the refund is for, even if it is for all of them. |
 | Refund conversion | `admin` shows the original's currency conversion, and says so if the refund has none. |
 | Correction conversion | `admin` requires a conversion when the original has one, unless the correct amount is zero. |
+| Corrected conversion | A correction's conversion replaces the original's in what `admin` shows and requires. |
 | Refund above its original | Accept it, because exchange rates move. `admin` shows the original's amount and earlier refunds, and warns before the human types `yes`. |
 | Refund above one month | `admin` also warns when the refunds exceed what the original counts for in one of its months, beyond the micro-USD that splitting can add. |
 | Correction below its refunds | `admin` gives the same warnings for a correction. |
