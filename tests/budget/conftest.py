@@ -1,5 +1,6 @@
 """A ledger that allows calls, and a gateway to a fake model paid from it."""
 
+import os
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from freelunch.ledger import open_ledger
 from freelunch.llm import FakeModel, ModelRequest, Reply
 from tests.conftest import ControlledClock
 from tests.ledger.conftest import create_main
+from tests.worker import CRASH
 
 # With no prompt the input counts as 100 tokens, so this reserves 100 + 5 * 180 micro-USD.
 REQUEST = CallRequest(("fake/small",), "", 180)
@@ -36,6 +38,12 @@ def assert_rejected(gateway: Gateway, reason: Reason, request: CallRequest = REQ
     outcome = gateway.call(request)
     assert isinstance(outcome, Rejected)
     assert outcome.reason is reason
+
+
+def crash_during_a_call(path: str) -> None:
+    """End this worker while the request is on its way."""
+    model = ActingModel(lambda: os._exit(CRASH))
+    Gateway(Path(path), ControlledClock(), model).call(REQUEST)
 
 
 def open_for_calls(path: Path, clock: ControlledClock, month: int = 0, day: int = 0) -> None:

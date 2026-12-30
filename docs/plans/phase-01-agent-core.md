@@ -133,10 +133,13 @@ flowchart LR
 | 2 | Failed save | An unrecorded cost that cannot be saved ends the process with its call ID and amount. |
 | 3a | Human entries | Other costs, income, refunds, credit purchases, and corrections are recorded in the right months. |
 | 3a | Refund warning | A refund that takes the amount refunded above its original, in total or in one month, shows a warning before `yes`. |
-| 3b | Crash recovery | Open reservations settle at their reserved amounts. |
-| 3b | Repair | Unrecorded costs are settled after a failed settlement. |
+| 3b | Crash recovery | Open reservations settle at their reserved amounts, in their own month. |
+| 3b | Refused recovery | A stop, a block, unrecorded costs, or a failed write settles nothing. |
+| 3b | Repair | Unrecorded costs are settled in one transaction after a failed settlement, and only then is the file removed. |
+| 3b | Lines for a human | While any line needs a human, a repair lists all of them and writes nothing. |
 | 3b | Repair reruns | Damaged and unmatched lines are handled by line number, a handled line is skipped on a later run, an identical line elsewhere in the file is not, and on a human rerun a damaged or unmatched line whose call is already settled correctly closes with a zero correction. |
 | 3b | Repair without a file | `admin` settles or corrects a call by its ID and amount, with the same block rule. |
+| 3b | Opening spend | Lowering a call that later opening spend left out shows a warning before `yes`. |
 | 3c | Backup | `admin backup` makes a complete copy, even during a run. |
 | 3c | Restore source | A backup with another mark or schema version is refused. |
 | 3c | Restore confirmation | `admin` shows the creation time, latest entry time, and entry count of the backup and the old ledger. |

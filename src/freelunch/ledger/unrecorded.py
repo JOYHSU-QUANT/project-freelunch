@@ -9,6 +9,7 @@ from pathlib import Path
 
 from freelunch.ledger.errors import UnreadableLedgerError
 from freelunch.ledger.paths import unrecorded_path
+from freelunch.ledger.store import UnrecordedLine
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,15 @@ class UnrecordedCost:
     micro_usd: int
     reserved_at: str
     reason: str | None = None  # Why it is not the reported cost, for the settlement to store.
+
+
+@dataclass(frozen=True)
+class SavedLine:
+    """One line of the file. Without a `cost` the line is damaged, and `text` may be anything."""
+
+    line: UnrecordedLine
+    text: bytes
+    cost: UnrecordedCost | None
 
 
 def has_unrecorded_costs(ledger: Path, *, look: Callable[[Path], object] = os.lstat) -> bool:
@@ -65,3 +75,43 @@ def save_unrecorded_cost(
             sync(descriptor)
         finally:
             os.close(descriptor)
+
+
+def read_unrecorded_costs(ledger: Path) -> list[SavedLine]:
+    """Every line of the file, in order."""
+    path = unrecorded_path(ledger)
+    try:
+        content = path.read_bytes()
+    except OSError as error:
+        raise UnreadableLedgerError(f"cannot read {path}: {error.strerror}") from error
+    texts = content.split(b"\n")
+    if not texts[-1]:  # What follows the newline that ends the last line.
+        texts.pop()
+    return [
+        SavedLine(
+            UnrecordedLine(path.name, number, hashlib.sha256(text).hexdigest()), text, _cost(text)
+        )
+        for number, text in enumerate(texts, 1)
+    ]
+
+
+def _cost(line: bytes) -> UnrecordedCost | None:
+    """What an intact line holds, though its cost may be too large for the ledger.
+
+    A line with any other value that the gateway never saves is not intact.
+    """
+    [checksum, _, text] = line.partition(b" ")
+    if checksum != hashlib.sha256(text).hexdigest().encode():
+        return None
+    try:
+        fields = json.loads(text)
+        [call_id, micro_usd, reserved_at, reason] = [
+            fields[name] for name in ("call_id", "cost_micro_usd", "reserved_at", "reason")
+        ]
+        texts = [call_id, reserved_at, *([] if reason is None else [reason])]
+        blank = any(not value.encode().strip() for value in texts)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    if blank or type(micro_usd) is not int or micro_usd < 0:
+        return None
+    return UnrecordedCost(call_id, micro_usd, reserved_at, reason)

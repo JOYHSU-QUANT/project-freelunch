@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from freelunch.admin.commands import main
+from freelunch.ledger import ledger_path, unrecorded_path
 from tests.conftest import ControlledClock
 from tests.ledger.conftest import create_main
 
@@ -25,8 +26,30 @@ class Human:
         self.at_prompt()
         return self.answer
 
-    def run(self, *arguments: str, rename: Callable[[Path, Path], None] = os.rename) -> int:
-        return main(arguments, self.clock, interactive=lambda: True, ask=self.ask, rename=rename)
+    def run(
+        self,
+        *arguments: str,
+        rename: Callable[[Path, Path], None] = os.rename,
+        remove: Callable[[Path], None] = os.remove,
+    ) -> int:
+        return main(
+            arguments,
+            self.clock,
+            interactive=lambda: True,
+            ask=self.ask,
+            rename=rename,
+            remove=remove,
+        )
+
+
+def refused(human: Human, *arguments: str) -> bool:
+    """Whether a command is refused before its prompt, without changing the ledger `main`."""
+    path = ledger_path("main")
+    files = [file for file in (path, unrecorded_path(path)) if file.exists()]
+    before = [file.read_bytes() for file in files]
+    human.prompts = 0
+    status = human.run(*arguments)
+    return (status, human.prompts, [file.read_bytes() for file in files]) == (1, 0, before)
 
 
 @pytest.fixture

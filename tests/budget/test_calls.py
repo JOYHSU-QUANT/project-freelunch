@@ -1,7 +1,6 @@
 """What a call that was sent costs, and what happens when its settlement fails."""
 
 import json
-import os
 from collections.abc import Iterator
 from datetime import datetime
 from decimal import Decimal
@@ -27,7 +26,13 @@ from freelunch.llm import (
     NotSentError,
     Reply,
 )
-from tests.budget.conftest import REQUEST, RESERVED, ActingModel, assert_rejected
+from tests.budget.conftest import (
+    REQUEST,
+    RESERVED,
+    ActingModel,
+    assert_rejected,
+    crash_during_a_call,
+)
 from tests.conftest import START, ControlledClock
 from tests.ledger.conftest import entries, raw
 from tests.worker import CRASH, exit_code, start_worker
@@ -233,15 +238,10 @@ def test_a_call_counts_in_the_day_and_month_of_its_reservation(
         assert ledger.counted_for_limits("2027-01-01") == Spending(0, 0)
 
 
-def _crash_during_a_call(path: str) -> None:
-    model = ActingModel(lambda: os._exit(CRASH))
-    Gateway(Path(path), ControlledClock(), model).call(REQUEST)
-
-
 def test_a_crash_during_a_call_leaves_its_reservation_counting(
     path: Path, clock: ControlledClock
 ) -> None:
-    assert exit_code(start_worker(_crash_during_a_call, str(path.resolve()))) == CRASH
+    assert exit_code(start_worker(crash_during_a_call, str(path.resolve()))) == CRASH
     assert entries(path, clock)[-1].kind is Kind.RESERVATION
     with open_ledger(path, clock) as ledger:
         assert ledger.counted_for_limits(START[:10]) == Spending(RESERVED, RESERVED)

@@ -5,10 +5,10 @@ import argparse
 import pytest
 
 from freelunch.admin.inputs import (
-    entry_id,
     micro_usd,
     month,
     months_through,
+    number,
     parser,
     usd,
     written_text,
@@ -100,11 +100,11 @@ def test_months_run_across_a_year(first: str, last: str, months: list[str]) -> N
     assert months_through(first, last) == months
 
 
-def test_an_entry_number_is_a_whole_number_above_zero() -> None:
-    assert entry_id("12") == 12
+def test_the_number_of_an_entry_or_line_is_a_whole_number_above_zero() -> None:
+    assert number("12") == 12
     for text in ("0", "-1", "1.0", "01", "", "²", "9" * 19):
-        with pytest.raises(argparse.ArgumentTypeError, match="is not an entry number"):
-            entry_id(text)
+        with pytest.raises(argparse.ArgumentTypeError, match="is not a number from 1"):
+            number(text)
 
 
 @pytest.mark.parametrize(

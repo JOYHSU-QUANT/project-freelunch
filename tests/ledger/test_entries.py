@@ -14,6 +14,7 @@ from freelunch.ledger import (
     Ledger,
     LedgerWriteError,
     Mark,
+    OpenCall,
     RejectedEntryError,
     Spending,
     UnreadableLedgerError,
@@ -574,3 +575,12 @@ def test_a_ledger_without_any_stop_is_not_read_as_running(tmp_path: Path) -> Non
     with open_ledger(only_created, ControlledClock()) as ledger:
         with pytest.raises(UnreadableLedgerError, match="no stop entry"):
             ledger.active(Kind.STOP)
+
+
+def test_a_call_is_open_until_it_is_settled(ledger: Ledger) -> None:
+    with ledger.write() as writer:
+        writer.reserve("a", 1)
+        writer.reserve("b", 2)
+        writer.reserve("c", 3)
+        writer.settle("b", 5)  # Also adds a block with the call ID.
+    assert ledger.open_calls() == [OpenCall("a", 1, START), OpenCall("c", 3, START)]

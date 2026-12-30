@@ -8,7 +8,7 @@ from contextlib import AbstractContextManager, nullcontext, suppress
 from pathlib import Path
 
 from freelunch.admin.inputs import parser
-from freelunch.admin.plans import COMMANDS, RefusedError, describe, is_complete
+from freelunch.admin.plans import COMMANDS, RefusedError, describe, is_complete, plan_repair
 from freelunch.clock import UtcClock
 from freelunch.ledger import (
     ClockBehindError,
@@ -43,6 +43,7 @@ def main(
     interactive: Callable[[], bool] = on_terminal,
     ask: Callable[[str], str] = input,
     rename: Callable[[Path, Path], None] = os.rename,
+    remove: Callable[[Path], None] = os.remove,
 ) -> int:
     """Run one command and return its exit status."""
     options = parser().parse_args(arguments)
@@ -52,6 +53,8 @@ def main(
             result = _create(path, options, clock, interactive, ask, rename)
         elif options.command == "stop":
             result = _stop(path, options, clock)
+        elif options.command == "repair":
+            result = _repair(path, clock, interactive, ask, remove)
         else:
             result = _append(path, options, clock, interactive, ask)
     except (LedgerError, LockHeldError, OSError, RefusedError) as error:
@@ -206,3 +209,38 @@ def _append(
             raise RefusedError(CHANGED)
         entry = current.append(writer)
     return f"Written as entry {entry}."
+
+
+def _repair(
+    path: Path,
+    clock: UtcClock,
+    interactive: Callable[[], bool],
+    ask: Callable[[str], str],
+    remove: Callable[[Path], None],
+) -> str:
+    _require_terminal(interactive)
+    with open_ledger(path, clock) as ledger:
+        plan = plan_repair(path, ledger, utc_day(clock.now()))
+    _show(*plan.lines)
+    if plan.to_ask:
+        numbers = ", ".join(map(str, plan.to_ask))
+        raise RefusedError(
+            f"nothing was written; first use settle with --line for each of these lines: {numbers}"
+        )
+    _confirm(ask)
+    with _admin_lock(path), run_lock(path):
+        with open_ledger(path, clock) as ledger, ledger.write() as writer:
+            if plan_repair(path, ledger, writer.now[:10]) != plan:
+                raise RefusedError(CHANGED)
+            for line, cost in plan.to_settle:
+                writer.settle(cost.call_id, cost.micro_usd, line=line, reason=cost.reason)
+        # Only now that the settlements are safely written.
+        file = unrecorded_path(path)
+        try:
+            remove(file)
+        except OSError as error:
+            raise RefusedError(
+                f"every cost is in the ledger, but {file} could not be removed"
+                f" ({error.strerror}); run repair again"
+            ) from error
+    return f"Repaired. New settlements: {len(plan.to_settle)}. {file} is removed."

@@ -37,17 +37,25 @@ CONFIRMED = {
     "refund": ("refund", "main", "--original", "5", "--amount-usd", "1", "--reason", "checked"),
     "credit-purchase": ("credit-purchase", "main", "--amount-usd", "1", "--reason", "checked"),
     "correct": ("correct", "main", "--original", "5", "--amount-usd", "1", "--reason", "checked"),
+    "settle": ("settle", "main", "--call", "open", "--amount-usd", "0", "--reason", "checked"),
 }
-KINDS = {"correct": Kind.CORRECTION}  # The others are named after their command.
+KINDS = {
+    "correct": Kind.CORRECTION,
+    "settle": Kind.SETTLEMENT,
+}  # The others are named after their command.
 STOP = ("stop", "main", "--reason", "emergency")
 
 
 @pytest.fixture
 def ready(path: Path, human: Human) -> Path:
-    """A ledger with opening spend and a cost as entry 5, so every command can write to it."""
+    """A ledger with opening spend, a cost as entry 5, and an open call.
+
+    So every command can write to it.
+    """
     assert human.run(*ZERO_SPENDING) == 0
     with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
         writer.other_cost(3_000_000, ["2026-12"])
+        writer.reserve("open", 0)
     human.prompts = 0
     return path
 
@@ -209,6 +217,7 @@ def test_without_a_terminal_nothing_is_asked_or_written(
         (("credit-purchase", "main"), "--amount-usd and --reason"),
         (("refund", "main"), "--original and --amount-usd and --reason"),
         (("correct", "main"), "--original and --amount-usd and --reason"),
+        (("settle", "main"), "--call and --amount-usd and --reason"),
     ],
 )
 def test_a_command_without_its_options_shows_the_state_and_writes_nothing(
@@ -312,11 +321,11 @@ def test_no_two_admin_commands_write_at_once(ready: Path, human: Human, command:
 
 
 @pytest.mark.parametrize("command", CONFIRMED)
-def test_only_opening_spend_resume_and_lift_need_the_run_lock(
+def test_only_opening_spend_resume_lift_and_settle_need_the_run_lock(
     ready: Path, human: Human, command: str
 ) -> None:
     with run_lock(ready):
-        refused = command in ("opening-spend", "resume", "lift")
+        refused = command in ("opening-spend", "resume", "lift", "settle")
         assert human.run(*CONFIRMED[command]) == refused
         with commands._admin_lock(ready):  # A refusal released it.
             pass
@@ -581,7 +590,7 @@ def test_an_interrupted_write_stops_only_commands_that_just_show(
     assert human.run(command, "main") == 1
     assert "any command that writes rolls it back" in capsys.readouterr().err
     assert human.run(*CONFIRMED.get(command, STOP)) == 0
-    assert len(entries(ready, human.clock)) == 6
+    assert len(entries(ready, human.clock)) == 7
 
 
 def test_a_damaged_ledger_is_refused(

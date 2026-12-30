@@ -24,6 +24,7 @@ from freelunch.ledger import (
     LedgerError,
     LedgerWriteError,
     MarkMismatchError,
+    OpenCall,
     RejectedEntryError,
     UnrecordedCost,
     has_unrecorded_costs,
@@ -122,6 +123,9 @@ _CONTROLS: tuple[tuple[Literal[Kind.STOP, Kind.BLOCK], Reason], ...] = (
 )
 
 
+INTERRUPTED = "the run ended before this call was settled"  # The reason recovery stores.
+
+
 def _ledger_rejection(error: LedgerError) -> Rejected:
     reason = next(reason for kind, reason in _REASONS if isinstance(error, kind))
     return Rejected(reason, str(error))
@@ -149,6 +153,25 @@ class Gateway:
         self._save_cost = save
         self._settlement_failed = False
 
+    def recover(self) -> list[OpenCall] | Rejected:
+        """Settle the calls that an interrupted run left open, at their reservations.
+
+        Returns them, because what became of them is unknown. Only the start of a run may do
+        this, while it holds the run lock, so that none of them can still be in flight.
+        """
+        try:
+            with self._open() as ledger, ledger.write() as writer:
+                writer.check_ready()
+                rejected = self._closed(ledger)
+                if rejected:
+                    return rejected
+                calls = ledger.open_calls()
+                for call in calls:
+                    writer.settle(call.call_id, call.reserved_micro_usd, reason=INTERRUPTED)
+        except LedgerError as error:
+            return _ledger_rejection(error)
+        return calls
+
     def call(self, request: CallRequest) -> Outcome:
         """Make one call. Asking again after a failure is a new call with its own cost."""
         checked = _checked(request)
@@ -157,12 +180,7 @@ class Gateway:
         reserved = worst_case(checked.models, checked.prompt, checked.max_output_tokens)
         call_id = str(uuid.uuid4())
         try:
-            ledger = open_ledger_for_model(
-                self._path,
-                self._clock,
-                real_provider=self._model.real_provider,
-                busy_seconds=self._busy_seconds,
-            )
+            ledger = self._open()
         except LedgerError as error:
             return _ledger_rejection(error)
         with ledger:
@@ -183,18 +201,33 @@ class Gateway:
         call = _outcome(call_id, result, cost, note)
         return SettlementFailed(call, failure) if failure else call
 
-    def _rejection(self, ledger: Ledger, today: str, reserved: int) -> Rejected | None:
-        """Why this call may not be made now.
+    def _open(self) -> Ledger:
+        return open_ledger_for_model(
+            self._path,
+            self._clock,
+            real_provider=self._model.real_provider,
+            busy_seconds=self._busy_seconds,
+        )
 
-        Only a call above its own limit lets a run continue with a cheaper one, so whatever would
-        reject every call is checked before that limit.
-        """
+    def _closed(self, ledger: Ledger) -> Rejected | None:
+        """Why no call may be made now, whatever it costs."""
         if self._settlement_failed or has_unrecorded_costs(self._path):
             return Rejected(Reason.UNRECORDED_COST, "an earlier call's cost is not in the ledger")
         for control, reason in _CONTROLS:
             active = ledger.active(control)
             if active:
                 return Rejected(reason, f"since {active[0].written_at}: {active[0].reason}")
+        return None
+
+    def _rejection(self, ledger: Ledger, today: str, reserved: int) -> Rejected | None:
+        """Why this call may not be made now.
+
+        Only a call above its own limit lets a run continue with a cheaper one, so whatever would
+        reject every call is checked before that limit.
+        """
+        closed = self._closed(ledger)
+        if closed:
+            return closed
         spent = ledger.counted_for_limits(today)
         too_large = reserved > limits.CALL_MICRO_USD
         needed = CHEAPEST_CALL_MICRO_USD if too_large else reserved
@@ -243,7 +276,7 @@ class Gateway:
                 f"call {cost.call_id}, reserved at {cost.reserved_at}, cost {cost.micro_usd}"
                 f" micro-USD, which could not be settled ({_described(settlement_error)}) or saved"
                 f" ({_described(error)});"
-                " settle it with freelunch.admin before the next run"
+                " settle it with freelunch.admin settle before the next run"
             ) from error
 
 
