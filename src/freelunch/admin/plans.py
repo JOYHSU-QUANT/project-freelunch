@@ -116,7 +116,7 @@ def _plan_opening_spend(
         lines += [
             "WARNING: these calls are open and count as their reservations. If you know what one"
             " cost, use settle first, because opening spend is wrong once that changes:",
-            *map(_open_call_line, current),
+            *map(open_call_line, current),
         ]
     earlier = [call for call in open_calls if call not in current]
     if earlier:
@@ -124,7 +124,7 @@ def _plan_opening_spend(
             "WARNING: these calls of earlier months are open, and the next run settles them at"
             " their reservations. If you know what one cost, use settle now. Never enter one with"
             " other-cost, which would count it twice:",
-            *map(_open_call_line, earlier),
+            *map(open_call_line, earlier),
         ]
     lines += archived.lines
     if not is_complete(options):
@@ -496,7 +496,7 @@ def _how_to_add_missing(month: str, today: str) -> str:
     return f"compare {month!r} with the provider's total and enter what is missing with other-cost"
 
 
-def _open_call_line(call: OpenCall) -> str:
+def open_call_line(call: OpenCall) -> str:
     return (
         f"Open call {call.call_id!r}, reserved at {call.reserved_at}:"
         f" {usd(call.reserved_micro_usd)} reserved"
@@ -536,7 +536,7 @@ def _plan_settle(path: Path, ledger: Ledger, today: str, options: argparse.Names
         lines.append(f"If {unrecorded_path(path)} has a line for the call, name it with --line")
     open_calls = {call.call_id: call for call in ledger.open_calls()}
     if options.call is None:
-        shown = [_open_call_line(call) for call in open_calls.values()]
+        shown = [open_call_line(call) for call in open_calls.values()]
         return Plan((*lines, *(shown or ["No call is open"])))
     settlement = _find_call(entries, Kind.SETTLEMENT, options.call)
     if settlement is not None:
@@ -552,7 +552,7 @@ def _plan_settle(path: Path, ledger: Ledger, today: str, options: argparse.Names
                 " or enter it with other-cost for an earlier one"
             )
         )
-    lines.append(_open_call_line(open_call))
+    lines.append(open_call_line(open_call))
     if not is_complete(options):
         return Plan(tuple(lines))
     amount = options.amount_usd
@@ -610,7 +610,7 @@ def plan_repair(path: Path, ledger: Ledger, today: str) -> RepairPlan:
     for _, cost in to_settle:
         lines += _block_line(ledger, cost.call_id, cost.micro_usd)
     saved = {cost.call_id for _, cost in to_settle}
-    not_saved = [_open_call_line(call) for call in ledger.open_calls() if call.call_id not in saved]
+    not_saved = [open_call_line(call) for call in ledger.open_calls() if call.call_id not in saved]
     if not_saved:
         lines += [
             "WARNING: no line settles these calls, so the next run settles them at their"

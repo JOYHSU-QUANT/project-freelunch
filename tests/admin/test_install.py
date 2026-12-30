@@ -165,7 +165,7 @@ def test_a_replacement_archives_every_file_and_installs_an_empty_ledger(
         "New entry: replace, because 'damaged disk'",
     ):
         assert text in shown
-    assert "Replaced. It is stopped and blocked. Next: opening-spend" in capsys.readouterr().out
+    assert "Replaced. It is stopped and blocked. Next: re-enter the cor" in capsys.readouterr().out
 
 
 def test_each_replacement_keeps_the_earlier_archives(path: Path, human: Human) -> None:
@@ -719,8 +719,23 @@ def test_a_restore_lists_the_money_entries_it_leaves_out(
         "  2026-12: 0.000050",
         f"Entry 22: credit_purchase {day}, because 'credits': 0.000060",
         f"Entry 24: opening_spend {day}: 0.000001",
-        "Model calls of 2026-12: 2, which count as 0.000011",
+        "Settled model calls of 2026-12: 1, which count as 0.000006",
+        f"Open call 'lost open', reserved at {START}: 0.000005 reserved",
     ]
+
+
+def test_a_call_that_is_open_in_both_ledgers_is_not_left_out(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    open_for_calls(path, human.clock)
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        writer.reserve("a", 9)
+    assert human.run("backup", "main") == 0
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        writer.stop("later")
+    human.clock.advance(seconds=1)
+    assert human.run(*_restore()) == 0
+    assert "will lack" not in capsys.readouterr().out
 
 
 def test_a_restore_of_the_whole_history_leaves_nothing_out(
@@ -762,8 +777,10 @@ def test_lost_corrections_and_costs_entered_as_the_text_says_count_once(
     capsys.readouterr()
     assert human.run(*_restore(source)) == 0
     output = capsys.readouterr().out
-    assert "Before opening-spend, re-enter the corrections it lacks of entries it has" in output
-    assert "Include the model costs of this month in opening-spend, also for a test" in output
+    order = ["Next: re-enter the corrections it lacks of entries it has", "Then run opening-spend"]
+    order += ["include the model costs of this month, also for a test ledger", "resume and lift"]
+    places = [output.index(step) for step in order]
+    assert places == sorted(places)
     assert "but use settle for a call that is open in it." in output
     assert human.run(*correct, "--reason", "checked") == 0
     totals = ("--month-total-usd", "0.000008", "--day-total-usd", "0.000008")

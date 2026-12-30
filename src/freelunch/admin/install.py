@@ -45,13 +45,15 @@ from freelunch.ledger import (
 )
 from freelunch.state import run_lock
 
-NEXT = "It is stopped and blocked. Next: opening-spend, then resume and lift."
+STOPPED = "It is stopped and blocked. Next: "
+NEXT = f"{STOPPED}opening-spend, then resume and lift."
 HISTORY = (
-    "Before opening-spend, re-enter the corrections it lacks of entries it has, and settle each"
-    " open call whose cost you know. Include the model costs of this month in opening-spend, also"
-    " for a test ledger, and count each call once. Then enter each other cost, income, refund, and"
-    " credit purchase it lacks, and what it lacks of the model costs of earlier months with"
-    " other-cost, but use settle for a call that is open in it."
+    f"{STOPPED}re-enter the corrections it lacks of entries it has, and settle each open call whose"
+    " cost you know. Then run opening-spend, and include the model costs of this month, also for a"
+    " test ledger. Count each call once, at its archived cost if it has one. Then resume and lift."
+    " Then enter each other cost, income, refund, and credit purchase it lacks, and what it lacks"
+    " of the model costs of earlier months with other-cost, but use settle for a call that is open"
+    " in it."
 )
 AGAIN = "run the command again, which keeps the files archived so far"
 NEEDED = {"replace": ("reason",), "restore": ("source", "reason")}
@@ -114,7 +116,7 @@ def replace_or_restore(path: Path, options: argparse.Namespace, session: Session
         session.confirm()
         _install(path, options, session, view, view.mark)
     done = "Replaced" if view.source is None else "Restored"
-    return f"{done}. {NEXT} {HISTORY}"
+    return f"{done}. {HISTORY}"
 
 
 @dataclass(frozen=True)

@@ -147,9 +147,10 @@ flowchart TD
     Mark --> Close["Close it and confirm no SQLite companion files"]
     Close --> Archive["Archive old files"]
     Archive --> Install["Move prepared ledger to final name"]
-    Install --> Opening["Record opening spend"]
+    Install --> Corrections["Re-enter lost corrections and settle open calls with a known cost"]
+    Corrections --> Opening["Record opening spend"]
     Opening --> Clear["Resume and lift separately"]
-    Clear --> History["Restore lost history"]
+    Clear --> History["Re-enter other lost entries"]
 ```
 
 | Installation | Rule |
@@ -167,7 +168,7 @@ flowchart TD
 | Old ledger | It is the ledger at the final name or, without one, the latest archived ledger. |
 | Restore confirmation | Show the creation time, latest entry time, and entry count of the source and the old ledger. |
 | Restore warning | Warn of each of these that differs, that no readable old ledger exists to compare with, or that another readable copy has a later entry, with its entry count. A later entry does not mean more history, because a replacement starts empty. |
-| Left out | List every money entry that a readable old ledger has and the restored one will lack, with its corrections, and the lost model calls as one total per month. |
+| Left out | List every money entry that a readable old ledger has and the restored one will lack, with its corrections. Show lost settled calls as one total per month, and each lost open call on its own, because an archived unrecorded-cost file can hold its cost too. |
 | Old controls | Show the active stops and blocks of a readable old ledger, also when it is already archived. |
 | Restored entries | Append the restore entry, a stop, and a block, and name the source in the reason of both controls. |
 | Test/live mark | Replacing or restoring keeps the old or archived ledger's mark. |
@@ -194,7 +195,7 @@ flowchart TD
 | Unrecorded costs | Refuse opening spend while the ledger's unrecorded-cost file exists, because its calls count as their reservations until `admin repair`, which can lower them. |
 | Open calls | List those of the current UTC month with a warning to settle any with a known cost first, because opening spend subtracts their reservations. |
 | Earlier open calls | List those of earlier months, such as calls that a restore reopened, with a warning to settle any with a known cost and never to enter one as other cost, because the next run settles it. |
-| Test ledger totals | Enter 0 for both, or a chosen amount to test a limit, because a fake model has no provider. With archived costs the ledger lacks, enter what it already counts plus those, unless an earlier opening spend includes them. After a restore, include the lost model costs of the month too. Count a call once if it is in both. |
+| Test ledger totals | Enter 0 for both, or a chosen amount to test a limit, because a fake model has no provider. With archived costs the ledger lacks, enter what it already counts plus those, unless an earlier opening spend includes them. After a restore, include the lost model costs of the month too. Count a call that is in both once, at its archived cost. |
 | Archived costs | Show every line of every archived unrecorded-cost file, grouped by reservation month, with the total of each month. |
 | Archived calls in the ledger | Mark each whose reservation the ledger has as open, or as settled with its cost after correction. The human settles an open one instead of entering it as other cost, which would count it twice. |
 | Already entered | For each earlier month with archived costs, show the opening spend and other costs that the ledger already has for it. |
