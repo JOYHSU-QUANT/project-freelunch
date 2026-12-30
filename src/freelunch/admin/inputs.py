@@ -5,6 +5,8 @@ import re
 from decimal import Decimal
 
 AMOUNT = re.compile(r"[0-9]+(\.[0-9]{1,6})?")
+MONTH = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
+ENTRY_ID = re.compile(r"[1-9][0-9]{0,17}")
 MAX_USD = 1_000_000
 MICRO_USD = 1_000_000  # In one US dollar.
 
@@ -24,9 +26,28 @@ def usd(micro_usd: int) -> str:
     return f"{Decimal(micro_usd) / MICRO_USD:.6f}"
 
 
-def reason(text: str) -> str:
+def month(text: str) -> str:
+    if not MONTH.fullmatch(text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a UTC month, e.g. 2026-12")
+    return text
+
+
+def months_through(first: str, last: str) -> list[str]:
+    """Every month from the first through the last, which is none if the last is earlier."""
+    [start, end] = [int(text[:4]) * 12 + int(text[5:]) - 1 for text in (first, last)]
+    return [f"{number // 12:04}-{number % 12 + 1:02}" for number in range(start, end + 1)]
+
+
+def entry_id(text: str) -> int:
+    if not ENTRY_ID.fullmatch(text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not an entry number, e.g. 12")
+    return int(text)
+
+
+def written_text(text: str) -> str:
+    """A reason or another text to keep in the ledger."""
     if not text.strip():
-        raise argparse.ArgumentTypeError("a reason cannot be blank")
+        raise argparse.ArgumentTypeError("it cannot be blank")
     # On Linux, an argument can hold bytes that are not text. SQLite could not store them, and
     # a stop must not fail for that.
     return text.encode("utf-8", "backslashreplace").decode("utf-8")
@@ -66,5 +87,67 @@ def parser() -> argparse.ArgumentParser:
         "block": "Prevent model calls until a human lifts the block.",
         "lift": "End the block.",
     }.items():
-        add(name, text).add_argument("--reason", type=reason, help="why, for the record")
+        add(name, text).add_argument("--reason", type=written_text, help="why, for the record")
+
+    def add_money(name: str, text: str, amount: str) -> argparse.ArgumentParser:
+        command = add(name, text)
+        command.add_argument("--amount-usd", type=micro_usd, help=amount)
+        command.add_argument(
+            "--reason", type=written_text, help="what it is, without personal data"
+        )
+        command.add_argument(
+            "--conversion",
+            type=written_text,
+            help="for another currency: the amount, the payment date's rate, and its source",
+        )
+        return command
+
+    def add_months(command: argparse.ArgumentParser, first: str, last: str) -> None:
+        command.add_argument("--month", type=month, help=first)
+        command.add_argument("--through", type=month, help=last)
+
+    def add_original(command: argparse.ArgumentParser) -> None:
+        command.add_argument(
+            "--original", type=entry_id, help="the number of the entry, listed without this option"
+        )
+
+    add_months(
+        add_money(
+            "other-cost",
+            "Record a cost other than a model call, whoever paid it.",
+            "the whole amount, with any conversion rounded up",
+        ),
+        "the UTC month it was paid, or the first month it covers",
+        "the last month it covers, to spread it evenly",
+    )
+    add_money(
+        "income",
+        "Record money received. Leave out money from the owner, friends, or family, and pending"
+        " payments.",
+        "the amount before fees, with any conversion rounded down",
+    ).add_argument("--month", type=month, help="the UTC month it was received")
+    refund = add_money(
+        "refund",
+        "Record money returned for a cost or income, in the months of the original.",
+        "the amount returned, with a conversion rounded down for a cost and up for income",
+    )
+    add_original(refund)
+    add_months(
+        refund,
+        "the first month it is for, needed if the original counts in several",
+        "the last month it is for, if there are several",
+    )
+    add_money(
+        "credit-purchase",
+        "Record a purchase of provider credit, which is not a cost.",
+        "the credit bought, without the fee",
+    )
+    add_original(
+        add_money(
+            "correct",
+            "Correct the amount of a settlement, other cost, income, or refund.",
+            "the correct whole amount, not the difference, with any conversion rounded as for the"
+            " original",
+        )
+    )
     return top

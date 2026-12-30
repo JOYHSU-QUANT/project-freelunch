@@ -4,7 +4,15 @@ import argparse
 
 import pytest
 
-from freelunch.admin.inputs import micro_usd, parser, reason, usd
+from freelunch.admin.inputs import (
+    entry_id,
+    micro_usd,
+    month,
+    months_through,
+    parser,
+    usd,
+    written_text,
+)
 
 
 @pytest.mark.parametrize(
@@ -48,14 +56,55 @@ def test_amounts_are_shown_with_every_micro_usd(amount: int, text: str) -> None:
 
 
 @pytest.mark.parametrize("text", ["", "  ", "\t\n", "\u3000"])
-def test_a_blank_reason_is_refused(text: str) -> None:
+def test_blank_text_is_refused(text: str) -> None:
     with pytest.raises(argparse.ArgumentTypeError, match="blank"):
-        reason(text)
+        written_text(text)
 
 
-def test_a_reason_keeps_its_text_and_escapes_what_cannot_be_stored() -> None:
-    assert reason("太貴了") == "太貴了"
-    assert reason("bad" + chr(0xDCFF)) == "bad\\udcff"
+def test_text_is_kept_and_what_cannot_be_stored_is_escaped() -> None:
+    assert written_text("太貴了") == "太貴了"
+    assert written_text("bad" + chr(0xDCFF)) == "bad\\udcff"
+
+
+@pytest.mark.parametrize("text", ["2026-01", "2026-12"])
+def test_a_month_is_kept(text: str) -> None:
+    assert month(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "2026-00",
+        "2026-13",
+        "2026-1",
+        "26-12",
+        "2026-12-24",
+        "2026-12\n",
+    ],
+)
+def test_text_that_is_not_a_month_is_refused(text: str) -> None:
+    with pytest.raises(argparse.ArgumentTypeError, match="is not a UTC month"):
+        month(text)
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "months"),
+    [
+        ("2026-12", "2026-12", ["2026-12"]),
+        ("2026-11", "2027-02", ["2026-11", "2026-12", "2027-01", "2027-02"]),
+        ("2026-12", "2026-11", []),
+    ],
+)
+def test_months_run_across_a_year(first: str, last: str, months: list[str]) -> None:
+    assert months_through(first, last) == months
+
+
+def test_an_entry_number_is_a_whole_number_above_zero() -> None:
+    assert entry_id("12") == 12
+    for text in ("0", "-1", "1.0", "01", "", "²", "9" * 19):
+        with pytest.raises(argparse.ArgumentTypeError, match="is not an entry number"):
+            entry_id(text)
 
 
 @pytest.mark.parametrize(
@@ -67,6 +116,13 @@ def test_a_reason_keeps_its_text_and_escapes_what_cannot_be_stored() -> None:
         ["create", "main", "--mark", "live"],
         ["stop", "main", "--rea", "an abbreviated option"],
         ["opening-spend", "main", "--month-total-usd", "-1", "--day-total-usd", "0"],
+        ["other-cost", "main", "--amount-usd", "-1"],
+        ["other-cost", "main", "--month", "2026-13"],
+        ["other-cost", "main", "--through", "2026-1"],
+        ["other-cost", "main", "--reason", " "],
+        ["other-cost", "main", "--conversion", " "],
+        ["income", "main", "--month", "2026-13"],
+        ["refund", "main", "--original", "0"],
     ],
 )
 def test_an_invalid_command_line_is_refused(

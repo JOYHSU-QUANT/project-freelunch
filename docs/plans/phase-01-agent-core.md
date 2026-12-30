@@ -67,15 +67,18 @@ sequenceDiagram
 
 ## PR plan
 
-PR 1 is split into three PRs to keep each review small. "PR 1" below means all three.
+PR 1 and PR 3 are each split into three PRs to keep each review small. "PR 1" and "PR 3" below mean
+all three.
 
 ```mermaid
 flowchart LR
     PR1a["1a · Clock and test base"] --> PR1b["1b · Ledger storage"]
     PR1b --> PR1c["1c · Run lock and admin"]
     PR1c --> PR2["2 · Budget gateway"]
-    PR2 --> PR3["3 · Recovery and administration"]
-    PR3 --> PR4["4 · Local agent run"]
+    PR2 --> PR3a["3a · Money entries"]
+    PR3a --> PR3b["3b · Recovery and repair"]
+    PR3b --> PR3c["3c · Backup and restore"]
+    PR3c --> PR4["4 · Local agent run"]
 ```
 
 | PR | Deliverable |
@@ -84,7 +87,9 @@ flowchart LR
 | 1b | Append-only SQLite ledger: schema, metadata, schema version, entries, and the checks on opening |
 | 1c | Run lock, test-ledger creation, opening spend, and stop, resume, block, and lift through `admin` |
 | 2 | Fake model, reservation, model call, settlement, rejection reasons, and saving unrecorded costs |
-| 3 | Startup recovery, unrecorded-cost repair, ledger restore, and remaining human ledger entries |
+| 3a | Other costs, income, refunds, credit purchases, and corrections through `admin` |
+| 3b | Startup recovery and unrecorded-cost repair |
+| 3c | Ledger backup, replacement, and restore, and opening spend with archived costs |
 | 4 | Manual entry point, step and time limits, agent loop, progress, and run records |
 
 ### PR acceptance
@@ -126,19 +131,25 @@ flowchart LR
 | 2 | Overrun | The full cost and block details are recorded, and further calls are blocked. |
 | 2 | Failed settlement | The unrecorded cost is saved and further calls are refused. |
 | 2 | Failed save | An unrecorded cost that cannot be saved ends the process with its call ID and amount. |
-| 3 | Crash recovery | Open reservations settle at their reserved amounts. |
-| 3 | Repair | Unrecorded costs are settled after a failed settlement. |
-| 3 | Repair reruns | Damaged and unmatched lines are handled by line number, a handled line is skipped on a later run, an identical line elsewhere in the file is not, and on a human rerun a damaged or unmatched line whose call is already settled correctly closes with a zero correction. |
-| 3 | Install check | A companion file at a final name refuses a replace or restore before the move. |
-| 3 | Archive order | An interrupted or failed archive leaves no ledger at the final name. |
-| 3 | Archived journal | An archived ledger whose journal was archived beside it or separated from it is unreadable, needs a stated mark, and is refused as a restore source. |
-| 3 | Human entries | Other costs, income, refunds, credit purchases, and corrections are recorded in the right months. A refund that takes the total refunded above its original shows a warning before `yes`. |
-| 3 | Test/live mark | Replacing or restoring cannot change it. |
-| 3 | Replacement | An existing unrecorded-cost file is archived with the old ledger. |
-| 3 | Repeated replacement | Each replacement succeeds without overwriting earlier archives. |
-| 3 | Interrupted replacement | Create refuses while archived files exist, and repeating the command keeps the mark. |
-| 3 | Interrupted restore | A repeated command shows every archived unrecorded-cost file, grouped by reservation month. |
-| 3 | Restored backup | Opening spend from before the latest restore does not allow resume or lift. |
+| 3a | Human entries | Other costs, income, refunds, credit purchases, and corrections are recorded in the right months. |
+| 3a | Refund warning | A refund that takes the amount refunded above its original, in total or in one month, shows a warning before `yes`. |
+| 3b | Crash recovery | Open reservations settle at their reserved amounts. |
+| 3b | Repair | Unrecorded costs are settled after a failed settlement. |
+| 3b | Repair reruns | Damaged and unmatched lines are handled by line number, a handled line is skipped on a later run, an identical line elsewhere in the file is not, and on a human rerun a damaged or unmatched line whose call is already settled correctly closes with a zero correction. |
+| 3b | Repair without a file | `admin` settles or corrects a call by its ID and amount, with the same block rule. |
+| 3c | Backup | `admin backup` makes a complete copy, even during a run. |
+| 3c | Restore source | A backup with another mark or schema version is refused. |
+| 3c | Restore confirmation | `admin` shows the creation time, latest entry time, and entry count of the backup and the old ledger. |
+| 3c | Restore warning | If the creation time, latest entry time, or entry count differs, a warning before `yes` names each difference. |
+| 3c | Install check | A companion file at a final name refuses a replace or restore before the move. |
+| 3c | Archive order | An interrupted or failed archive leaves no ledger at the final name. |
+| 3c | Archived journal | An archived ledger whose journal was archived beside it or separated from it is unreadable, needs a stated mark, and is refused as a restore source. |
+| 3c | Test/live mark | Replacing or restoring cannot change it. |
+| 3c | Replacement | An existing unrecorded-cost file is archived with the old ledger. |
+| 3c | Repeated replacement | Each replacement succeeds without overwriting earlier archives. |
+| 3c | Interrupted replacement | Create refuses while archived files exist, and repeating the command keeps the mark. |
+| 3c | Interrupted restore | A repeated command shows every archived unrecorded-cost file, grouped by reservation month. |
+| 3c | Restored backup | Opening spend from before the latest restore does not allow resume or lift. |
 | 4 | Full path | A fake-model run completes and logs rejection reasons. |
 | 4 | Startup | A second active run, stop, block, or unrecorded costs prevent both recovery and a run, while leftover temporary and archive files do not. |
 | 4 | Failed startup | An unreadable ledger, a mark mismatch, or a failed recovery write prevents the run. |
@@ -152,14 +163,14 @@ flowchart LR
 
 | Item | Rule |
 |---|---|
-| Phase 1 | It closes after all six PRs merge and the acceptance checks pass. |
-| Merge decision | All six PRs are expected to touch [protected paths](../architecture.md#protected-paths), so the project owner decides. |
+| Phase 1 | It closes after all eight PRs merge and the acceptance checks pass. |
+| Merge decision | All eight PRs are expected to touch [protected paths](../architecture.md#protected-paths), so the project owner decides. |
 
 ## Decisions and prerequisites
 
 | Item | When |
 |---|---|
-| Add backup rules and which backups can be restored, including other schema versions, to the [ledger rules](../ledger.md), with item 5 of issue #5 | Before PR 3 |
+| Add the backup and restore-source rules above to the [ledger rules](../ledger.md), with item 5 of issue #5 | In PR 3c |
 | Define run log fields, kept summaries, and redaction in the [architecture](../architecture.md) | Before PR 4 |
 | Set the step and run time limits in `budget/limits.py` | In PR 4 |
 | Check the applicable [process isolation and provider prerequisites](../architecture.md#process-isolation) | Before connecting a real key or enabling agent code execution or file writes |

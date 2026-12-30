@@ -5,24 +5,19 @@ import os
 import sys
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, nullcontext, suppress
-from dataclasses import dataclass, field
-from functools import partial
 from pathlib import Path
 
-from freelunch.admin.inputs import parser, usd
+from freelunch.admin.inputs import parser
+from freelunch.admin.plans import COMMANDS, RefusedError, describe, is_complete
 from freelunch.clock import UtcClock
 from freelunch.ledger import (
     ClockBehindError,
-    Entry,
-    Kind,
-    Ledger,
     LedgerError,
     Mark,
-    Writer,
+    MissingLedgerError,
     archived_files,
     companion_paths,
     create_ledger,
-    has_unrecorded_costs,
     ledger_path,
     open_ledger,
     require_ledger,
@@ -34,30 +29,6 @@ from freelunch.ledger import (
 from freelunch.state import LockHeldError, hold_lock, run_lock
 
 CHANGED = "what was shown has changed since; run the command again"
-
-
-class RefusedError(Exception):
-    """The command wrote nothing, or not what it was asked to."""
-
-
-@dataclass(frozen=True)
-class Plan:
-    """What the human confirms. The lines must show every value that `append` writes.
-
-    So two plans with the same lines are equal. Without `append`, there is nothing to confirm.
-    """
-
-    lines: tuple[str, ...]
-    append: Callable[[Writer], int] | None = field(default=None, compare=False)
-
-
-@dataclass(frozen=True)
-class Command:
-    """A command that appends one entry after a confirmation."""
-
-    options: tuple[str, ...]  # Without all of these, the command only shows.
-    plan: Callable[[Path, Ledger, str, argparse.Namespace], Plan]
-    needs_run_lock: bool = True
 
 
 def on_terminal() -> bool:
@@ -104,9 +75,13 @@ def _show(*lines: str) -> None:
         print(line.encode(encoding, "backslashreplace").decode(encoding), flush=True)
 
 
+def _admin_lock_path(path: Path) -> Path:
+    return path.with_name(f"{path.name}.admin-lock")
+
+
 def _admin_lock(path: Path) -> AbstractContextManager[None]:
     return hold_lock(
-        path.with_name(f"{path.name}.admin-lock"),
+        _admin_lock_path(path),
         "another admin command is running; finish or end it, then run this one again",
     )
 
@@ -181,10 +156,16 @@ def _refuse_existing(paths: list[Path]) -> None:
 def _stop(path: Path, options: argparse.Namespace, clock: UtcClock) -> str:
     if options.reason is None:
         with open_ledger(path, clock, read_only=True) as ledger:
-            _show(*_describe(path, ledger, utc_day(clock.now())))
+            _show(*describe(path, ledger, utc_day(clock.now())))
         raise _only_shown("reason")
     # Nothing is shown first, because nothing may keep the stop from being written.
-    require_ledger(path)
+    try:
+        require_ledger(path)
+    except MissingLedgerError:
+        if _admin_lock_path(path).exists():
+            with _admin_lock(path):  # Says so if a create, replace, or restore is running.
+                pass
+        raise
     try:
         with _admin_lock(path), open_ledger(path, clock) as ledger, ledger.write() as writer:
             entry = writer.stop(options.reason)
@@ -204,7 +185,7 @@ def _append(
     ask: Callable[[str], str],
 ) -> str:
     command = COMMANDS[options.command]
-    complete = all(getattr(options, name) is not None for name in command.options)
+    complete = is_complete(options)
     if complete:
         _require_terminal(interactive)
     # Opening it for writing rolls back a write that a crash interrupted.
@@ -225,86 +206,3 @@ def _append(
             raise RefusedError(CHANGED)
         entry = current.append(writer)
     return f"Written as entry {entry}."
-
-
-def _describe(path: Path, ledger: Ledger, today: str) -> list[str]:
-    return [
-        f"Ledger: {path.resolve()} ({ledger.mark})",
-        f"UTC date: {today}",
-        *_control_lines("Stop", ledger.active(Kind.STOP)),
-        *_control_lines("Block", ledger.active(Kind.BLOCK)),
-    ]
-
-
-def _control_lines(name: str, active: list[Entry]) -> list[str]:
-    """All of them, because one resume or lift ends them all."""
-    return [
-        f"{name}: active since {entry.written_at}, because {entry.reason!r}{_overrun(entry)}"
-        for entry in active
-    ] or [f"{name}: not active"]
-
-
-def _overrun(entry: Entry) -> str:
-    if entry.amount_micro_usd is None or entry.reserved_micro_usd is None:
-        return ""
-    cost, reserved = usd(entry.amount_micro_usd), usd(entry.reserved_micro_usd)
-    return f" (call {entry.call_id!r} cost {cost} with {reserved} reserved)"
-
-
-def _plan_control(
-    append: Callable[[Writer, str], int],
-    path: Path,
-    ledger: Ledger,
-    today: str,
-    options: argparse.Namespace,
-) -> Plan:
-    lines = _describe(path, ledger, today)
-    reason = options.reason
-    if reason is None:
-        return Plan(tuple(lines))
-    lines.append(f"New entry: {options.command}, because {reason!r}")
-    return Plan(tuple(lines), lambda writer: append(writer, reason))
-
-
-def _plan_opening_spend(
-    path: Path, ledger: Ledger, today: str, options: argparse.Namespace
-) -> Plan:
-    if has_unrecorded_costs(path):
-        # Its calls still count as their reservations, which a repair can lower.
-        raise RefusedError(
-            f"the unrecorded costs in {unrecorded_path(path)} must be repaired first"
-        )
-    archived = archived_files(path)
-    if archived:
-        names = ", ".join(str(file) for file in archived)
-        raise RefusedError(f"the costs in archived files cannot be added yet: {names}")
-    counted = ledger.counted_for_opening_spend(today)
-    lines = _describe(path, ledger, today)
-    lines += [
-        f"Already counted this month: {usd(counted.month_micro_usd)}",
-        f"Already counted today: {usd(counted.day_micro_usd)}",
-    ]
-    if options.month_total_usd is None or options.day_total_usd is None:
-        return Plan(tuple(lines))
-    month_missing = options.month_total_usd - counted.month_micro_usd
-    day_missing = options.day_total_usd - counted.day_micro_usd
-    day = max(day_missing, 0)
-    month = max(month_missing, day)
-    lines += [
-        _amount_line("month", options.month_total_usd, month_missing, month),
-        _amount_line("day", options.day_total_usd, day_missing, day),
-    ]
-    return Plan(tuple(lines), lambda writer: writer.opening_spend(month, day))
-
-
-def _amount_line(period: str, total: int, missing: int, recorded: int) -> str:
-    raised = f", raised from {usd(missing)}" if recorded != missing else ""
-    return f"New opening spend for the {period}: {usd(recorded)}{raised} (total {usd(total)})"
-
-
-COMMANDS = {
-    "opening-spend": Command(("month_total_usd", "day_total_usd"), _plan_opening_spend),
-    "resume": Command(("reason",), partial(_plan_control, Writer.resume)),
-    "block": Command(("reason",), partial(_plan_control, Writer.block), needs_run_lock=False),
-    "lift": Command(("reason",), partial(_plan_control, Writer.lift)),
-}

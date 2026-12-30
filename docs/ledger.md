@@ -34,21 +34,34 @@ for modules, model calls, and errors.
 |---|---|
 | Open reservation | A reservation stays open until a settlement with the same call ID exists. |
 | Call period | Settlements and their corrections use the reservation's UTC day and month, whenever they are written. |
-| Stored months | A settlement stores its reservation's UTC month. Other costs and income store the months they cover. Opening spend stores none and counts in the UTC month it was written. |
+| Settlement month | A settlement stores its reservation's UTC month. |
+| Cost months | Another cost stores the month it was paid, or all months it covers. |
+| Later months | A cost of only one month never counts after the current month, but one of several months may. |
+| Income month | Income stores the month it was received, which is never after the current month. |
+| Month checks | The `ledger` module, not a trigger, checks for later months, because a new trigger would need a new schema version. |
+| Opening spend month | Opening spend stores no month and counts in the UTC month it was written. |
 | Corrections | Append a signed difference that references the original entry and counts in the same months. A zero difference is valid only when it names an unrecorded-cost line. |
 | Corrections and limits | A corrected call counts toward spending limits as its latest correct amount or its settlement, whichever is higher, so a mistyped correction can be undone but spent allowance never returns. |
 | Corrected months | Split the correct total as if it had been entered first, then store each month's difference. Correcting 100 to 101 over three months turns 34/33/33 into 34/34/33, so the correction stores 0/1/0. |
 | Correctable entries | Only settlements, other costs, income, and refunds can be corrected. |
 | Refunds | Reference the settlement, other cost, or income they return, and count only in its months. Split them in the proportions it counts for with its corrections, or over only the affected months for part of a period. Split evenly if it counts for nothing there. |
+| Refunded months | When the original counts in several months, `admin` requires the months the refund is for, even if it is for all of them. |
+| Refund conversion | `admin` shows the original's currency conversion, and says so if the refund has none. |
+| Correction conversion | `admin` requires a conversion when the original has one, unless the correct amount is zero. |
+| Corrected conversion | A correction's conversion replaces the original's in what `admin` shows and requires. |
 | Refund above its original | Accept it, because exchange rates move. `admin` shows the original's amount and earlier refunds, and warns before the human types `yes`. |
+| Refund above one month | `admin` also warns when the refunds exceed what the original counts for in one of its months, beyond the micro-USD that splitting can add. |
+| Correction below its refunds | `admin` gives the same warnings for a correction. |
 | Months below zero | No month of an entry with its corrections may count below zero. |
 | Wrong correction | Append another correction to the original entry. |
 | Stop | The latest stop or resume controls the stop. |
 | Block | The latest block or lift controls the block. |
 | Independent controls | Stop and block never change each other or any total. |
 | Reasons | Stop, block, resume, and lift require a reason. |
+| Money reasons | `admin` also requires a reason for every other cost, income, refund, credit purchase, and correction. |
 | Overrun block | When a settlement or correction leaves a call's cost above its reservation, the `ledger` module, not a trigger, also appends a block in the same transaction. Record the call ID, reservation, and actual cost with the reason. |
-| Run lock | Resume and lift require it, but stop never does. |
+| Run lock | Opening spend, resume, lift, and a repair require it. |
+| No run lock | The commands for a stop, block, other cost, income, refund, credit purchase, and correction never need it. |
 | Admin lock | Every `admin` write, stop included, takes `<name>.db.admin-lock` without waiting, so only one `admin` command writes at a time. A run never takes it, so stop works while the agent runs. |
 | When to lock | Create, replace, and restore hold it for the whole command. Stop takes it at once. Every other write takes the admin lock, then any run lock it needs, only after the human types `yes`, reads the state again, and releases both after the write, so a command waiting at its prompt never blocks stop. |
 | Lock order | `admin` takes the admin lock first, then any run lock it needs, and releases both on any refusal. |

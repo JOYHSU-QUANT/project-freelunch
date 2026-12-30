@@ -24,7 +24,7 @@ from freelunch.ledger.errors import (
     RejectedEntryError,
     UnreadableLedgerError,
 )
-from freelunch.ledger.money import check_micro_usd, split
+from freelunch.ledger.money import check_micro_usd, split, split_evenly
 from freelunch.ledger.paths import check_file_name, check_new_file_name, companion_paths
 from freelunch.ledger.schema import (
     COUNTED_KINDS,
@@ -137,6 +137,21 @@ def utc_day(now: datetime) -> str:
     return utc_text(now)[:10]
 
 
+def check_cost_months(months: list[str], now: str) -> None:
+    """Refuse a cost of only one month (`YYYY-MM`) after the one of `now`, a UTC day or time."""
+    if len(months) == 1 and months[0] > now[:7]:
+        raise RejectedEntryError(
+            f"a cost cannot have been paid in {months[0]} yet; only a cost of several months can"
+            " count in later ones"
+        )
+
+
+def check_received_month(month: str, now: str) -> None:
+    """Refuse income from a month (`YYYY-MM`) after the one of `now`, a UTC day or time."""
+    if month > now[:7]:
+        raise RejectedEntryError(f"income cannot have been received in {month} yet")
+
+
 def _entry(row: tuple[Any, ...]) -> Entry:
     [entry_id, kind, *rest] = row
     return Entry(entry_id, Kind(kind), *rest)
@@ -225,6 +240,28 @@ class Ledger:
                 )
             )
 
+    def counted_months(self, entry_id: int) -> dict[str, int]:
+        """What an entry counts for in each of its months with its corrections, earliest first."""
+        with _errors_as(UnreadableLedgerError):
+            return _counted_months(self._connection, entry_id)
+
+    def refund_months(
+        self, original_id: int, micro_usd: int, months: Iterable[str] | None = None
+    ) -> dict[str, int]:
+        """What `Writer.refund` would store for each month."""
+        with _errors_as(UnreadableLedgerError):
+            return _refund_months(self._connection, original_id, micro_usd, months)
+
+    def correction_months(self, original_id: int, correct_micro_usd: int) -> dict[str, int]:
+        """The signed differences `Writer.correct` would store for each month."""
+        with _errors_as(UnreadableLedgerError):
+            return _correction_months(self._connection, original_id, correct_micro_usd)
+
+    def overrun_reservation(self, call_id: str | None, cost_micro_usd: int) -> int | None:
+        """The reservation of a call if this cost is above it, which also adds a block."""
+        with _errors_as(UnreadableLedgerError):
+            return _overrun_reservation(self._connection, call_id, cost_micro_usd)
+
     def counted_for_opening_spend(self, today: str) -> Spending:
         """What new opening spend must leave out, for the UTC day `today` and its month.
 
@@ -269,6 +306,64 @@ class Ledger:
             with _errors_as(LedgerWriteError):
                 self._connection.rollback()
             raise
+
+
+def _counted_months(connection: sqlite3.Connection, entry_id: int) -> dict[str, int]:
+    return dict(
+        connection.execute(
+            "SELECT month, sum(entry_months.amount_micro_usd)"
+            " FROM entry_months JOIN entries ON entries.id = entry_id"
+            " WHERE entry_id = :id OR (kind = 'correction' AND original_id = :id)"
+            " GROUP BY month ORDER BY month",
+            {"id": entry_id},
+        )
+    )
+
+
+def _refund_months(
+    connection: sqlite3.Connection,
+    original_id: int,
+    micro_usd: int,
+    months: Iterable[str] | None,
+) -> dict[str, int]:
+    """Split a refund in the proportions the original counts for, or over only `months`."""
+    counted = _counted_months(connection, original_id)
+    # The database rejects a month the original does not cover, even with no weight here.
+    weights = {month: counted.get(month, 0) for month in (counted if months is None else months)}
+    return split(micro_usd, weights)
+
+
+def _correction_months(
+    connection: sqlite3.Connection, original_id: int, correct_micro_usd: int
+) -> dict[str, int]:
+    """What each month lacks to hold what it would, had the correct amount been entered first."""
+    counted = _counted_months(connection, original_id)
+    refunded = connection.execute(
+        "SELECT original_id FROM entries WHERE id = ? AND kind = 'refund'", (original_id,)
+    ).fetchone()
+    target = (
+        _refund_months(connection, refunded[0], correct_micro_usd, counted)
+        if refunded
+        else split_evenly(correct_micro_usd, counted)
+    )
+    return {month: target[month] - counted[month] for month in counted}
+
+
+def _reservation(connection: sqlite3.Connection, call_id: str | None) -> tuple[str, int] | None:
+    """The UTC month and amount of a call's reservation."""
+    row: tuple[str, int] | None = connection.execute(
+        "SELECT substr(written_at, 1, 7), amount_micro_usd FROM entries"
+        " WHERE kind = 'reservation' AND call_id = ?",
+        (call_id,),
+    ).fetchone()
+    return row
+
+
+def _overrun_reservation(
+    connection: sqlite3.Connection, call_id: str | None, cost_micro_usd: int
+) -> int | None:
+    reservation = _reservation(connection, call_id)
+    return reservation[1] if reservation and cost_micro_usd > reservation[1] else None
 
 
 def _whole_entry[**P](
@@ -344,7 +439,7 @@ class Writer:
 
         A cost above the reservation also appends a block.
         """
-        reservation = self._reservation(call_id)
+        reservation = _reservation(self._connection, call_id)
         entry_id = self._append(
             Kind.SETTLEMENT,
             {reservation[0]: micro_usd} if reservation else {},
@@ -365,10 +460,12 @@ class Writer:
         reason: str | None = None,
         conversion: str | None = None,
     ) -> int:
-        """A cost spread evenly over the months (`YYYY-MM`) it covers."""
+        """A cost in the month (`YYYY-MM`) it was paid, or spread evenly over all it covers."""
+        months = list(dict.fromkeys(months))
+        check_cost_months(months, self._now)
         return self._append(
             Kind.OTHER_COST,
-            split(micro_usd, dict.fromkeys(months, 1)),
+            split_evenly(micro_usd, months),
             amount_micro_usd=micro_usd,
             reason=reason,
             conversion=conversion,
@@ -378,15 +475,16 @@ class Writer:
     def income(
         self,
         micro_usd: int,
-        months: Iterable[str],
+        month: str,
         *,
         reason: str | None = None,
         conversion: str | None = None,
     ) -> int:
-        """Money received, before fees, spread evenly over the months (`YYYY-MM`) it covers."""
+        """Money received, before fees, in the UTC month (`YYYY-MM`) it was received."""
+        check_received_month(month, self._now)
         return self._append(
             Kind.INCOME,
-            split(micro_usd, dict.fromkeys(months, 1)),
+            {month: micro_usd},
             amount_micro_usd=micro_usd,
             reason=reason,
             conversion=conversion,
@@ -408,7 +506,7 @@ class Writer:
         """
         return self._append(
             Kind.REFUND,
-            split(micro_usd, self._refund_weights(original_id, months)),
+            _refund_months(self._connection, original_id, micro_usd, months),
             original_id=original_id,
             amount_micro_usd=micro_usd,
             reason=reason,
@@ -440,26 +538,19 @@ class Writer:
         corrected settlement above its reservation also appends a block.
         """
         check_micro_usd(correct_micro_usd)
-        counted = self._counted_months(original_id)
-        original: tuple[Any, ...] = self._connection.execute(
-            "SELECT kind, call_id, original_id FROM entries WHERE id = ?", (original_id,)
-        ).fetchone() or (None, None, None)
-        [kind, call_id, refunded_id] = original
-        weights = (
-            self._refund_weights(refunded_id, counted)
-            if kind == Kind.REFUND
-            else dict.fromkeys(counted, 1)
-        )
-        target = split(correct_micro_usd, weights)
+        months = _correction_months(self._connection, original_id, correct_micro_usd)
         entry_id = self._append(
             Kind.CORRECTION,
-            {month: target[month] - counted[month] for month in counted},
+            months,
             line=line,
             original_id=original_id,
-            amount_micro_usd=correct_micro_usd - sum(counted.values()),
+            amount_micro_usd=sum(months.values()),
             reason=reason,
             conversion=conversion,
         )
+        [call_id] = self._connection.execute(
+            "SELECT call_id FROM entries WHERE id = ?", (original_id,)
+        ).fetchone()
         self._block_overrun(call_id, correct_micro_usd)
         return entry_id
 
@@ -517,43 +608,16 @@ class Writer:
             )
         return latest_id
 
-    def _reservation(self, call_id: str | None) -> tuple[str, int] | None:
-        """The UTC month and amount of a call's reservation."""
-        row: tuple[str, int] | None = self._connection.execute(
-            "SELECT substr(written_at, 1, 7), amount_micro_usd FROM entries"
-            " WHERE kind = 'reservation' AND call_id = ?",
-            (call_id,),
-        ).fetchone()
-        return row
-
     def _block_overrun(self, call_id: str | None, cost_micro_usd: int) -> None:
-        reservation = self._reservation(call_id)
-        if reservation and cost_micro_usd > reservation[1]:
+        reserved = _overrun_reservation(self._connection, call_id, cost_micro_usd)
+        if reserved is not None:
             self._append(
                 Kind.BLOCK,
                 reason=OVERRUN,
                 call_id=call_id,
-                reserved_micro_usd=reservation[1],
+                reserved_micro_usd=reserved,
                 amount_micro_usd=cost_micro_usd,
             )
-
-    def _counted_months(self, entry_id: int) -> dict[str, int]:
-        """What an entry's stored months count for, with its corrections."""
-        return dict(
-            self._connection.execute(
-                "SELECT month, sum(entry_months.amount_micro_usd)"
-                " FROM entry_months JOIN entries ON entries.id = entry_id"
-                " WHERE entry_id = :id OR (kind = 'correction' AND original_id = :id)"
-                " GROUP BY month ORDER BY month",
-                {"id": entry_id},
-            )
-        )
-
-    def _refund_weights(self, original_id: int, months: Iterable[str] | None) -> dict[str, int]:
-        """What the refunded entry counts for in each month the refund covers."""
-        counted = self._counted_months(original_id)
-        # The database rejects a month the original does not cover, even with no weight here.
-        return {month: counted.get(month, 0) for month in (counted if months is None else months)}
 
 
 def _connect(
