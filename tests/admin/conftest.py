@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 
 from freelunch.admin.commands import main
-from freelunch.ledger import ledger_path, unrecorded_path
+from freelunch.ledger import Kind, ledger_path, unrecorded_path
 from tests.conftest import ControlledClock
-from tests.ledger.conftest import create_main
+from tests.ledger.conftest import create_main, entries
 
 
 class Human:
@@ -50,6 +50,13 @@ def refused(human: Human, *arguments: str) -> bool:
     human.prompts = 0
     status = human.run(*arguments)
     return (status, human.prompts, [file.read_bytes() for file in files]) == (1, 0, before)
+
+
+def spending(path: Path, clock: ControlledClock) -> tuple[int | None, int | None]:
+    """The monthly and daily amounts of the opening spend just entered."""
+    latest = entries(path, clock)[-1]
+    assert latest.kind is Kind.OPENING_SPEND
+    return latest.amount_micro_usd, latest.daily_micro_usd
 
 
 @pytest.fixture

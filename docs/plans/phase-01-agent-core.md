@@ -140,18 +140,25 @@ flowchart LR
 | 3b | Repair reruns | Damaged and unmatched lines are handled by line number, a handled line is skipped on a later run, an identical line elsewhere in the file is not, and on a human rerun a damaged or unmatched line whose call is already settled correctly closes with a zero correction. |
 | 3b | Repair without a file | `admin` settles or corrects a call by its ID and amount, with the same block rule. |
 | 3b | Opening spend | Lowering a call that later opening spend left out shows a warning before `yes`. |
-| 3c | Backup | `admin backup` makes a complete copy, even during a run. |
+| 3c | Backup | `admin backup` makes a complete copy, even during a run, and never overwrites one. |
 | 3c | Restore source | A backup with another mark or schema version is refused. |
 | 3c | Restore confirmation | `admin` shows the creation time, latest entry time, and entry count of the backup and the old ledger. |
 | 3c | Restore warning | If the creation time, latest entry time, or entry count differs, a warning before `yes` names each difference. |
 | 3c | Install check | A companion file at a final name refuses a replace or restore before the move. |
 | 3c | Archive order | An interrupted or failed archive leaves no ledger at the final name. |
-| 3c | Archived journal | An archived ledger whose journal was archived beside it or separated from it is unreadable, needs a stated mark, and is refused as a restore source. |
+| 3c | Archived journal | An archived ledger that may need a journal beside it or separated from it is unreadable, needs a stated mark, and is refused as a restore source. Older archives and one whose journal holds no write stay usable. |
+| 3c | Unreadable cost file | A replace or restore refuses to archive an unrecorded-cost file that opening spend could not show. |
+| 3c | Late clock | A replacement warns when the clock is behind the old ledger's latest entry. |
 | 3c | Test/live mark | Replacing or restoring cannot change it. |
 | 3c | Replacement | An existing unrecorded-cost file is archived with the old ledger. |
 | 3c | Repeated replacement | Each replacement succeeds without overwriting earlier archives. |
 | 3c | Interrupted replacement | Create refuses while archived files exist, and repeating the command keeps the mark. |
 | 3c | Interrupted restore | A repeated command shows every archived unrecorded-cost file, grouped by reservation month. |
+| 3c | Archived damaged lines | Opening spend is refused until each one archived this month has a stated day and cost. |
+| 3c | Total below archived costs | A warning shows before `yes`. |
+| 3c | Archived calls | Opening spend marks an archived cost whose call the ledger has as open or settled. |
+| 3c | Unknown call | A repair and `settle` refuse its line, and restoring a new backup brings its cost to opening spend. |
+| 3c | Evidence | No file beside an unreadable ledger is changed or deleted. |
 | 3c | Restored backup | Opening spend from before the latest restore does not allow resume or lift. |
 | 4 | Full path | A fake-model run completes and logs rejection reasons. |
 | 4 | Startup | A second active run, stop, block, or unrecorded costs prevent both recovery and a run, while leftover temporary and archive files do not. |
@@ -173,7 +180,6 @@ flowchart LR
 
 | Item | When |
 |---|---|
-| Add the backup and restore-source rules above to the [ledger rules](../ledger.md), with item 5 of issue #5 | In PR 3c |
 | Define run log fields, kept summaries, and redaction in the [architecture](../architecture.md) | Before PR 4 |
 | Set the step and run time limits in `budget/limits.py` | In PR 4 |
 | Check the applicable [process isolation and provider prerequisites](../architecture.md#process-isolation) | Before connecting a real key or enabling agent code execution or file writes |

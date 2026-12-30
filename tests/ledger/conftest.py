@@ -44,11 +44,11 @@ def entries(path: Path, clock: ControlledClock) -> list[Entry]:
         return ledger.entries()
 
 
-def create_main(clock: ControlledClock) -> Path:
-    """The new test ledger `main` in the data folder, stopped and blocked."""
+def create_main(clock: ControlledClock, mark: Mark = Mark.TEST) -> Path:
+    """The new ledger `main` in the data folder, stopped and blocked."""
     path = ledger_path("main")
     path.parent.mkdir()
-    create_ledger(path, clock, Mark.TEST)
+    create_ledger(path, clock, mark)
     return path
 
 

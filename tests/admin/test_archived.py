@@ -1,0 +1,250 @@
+"""Opening spend with costs in archived unrecorded-cost files."""
+
+from pathlib import Path
+
+import pytest
+
+from freelunch.admin.inputs import micro_usd
+from freelunch.ledger import (
+    UnrecordedCost,
+    open_ledger,
+    save_unrecorded_cost,
+    unrecorded_path,
+)
+from tests.admin.conftest import Human, refused, spending
+from tests.budget.conftest import open_for_calls
+from tests.conftest import START
+
+YESTERDAY = "2026-12-23T23:59:59.999999Z"
+TODAY = "2026-12-24T00:00:00.000000Z"
+NOVEMBER = "2026-11-30T23:59:59.999999Z"
+OLDER = "main.db.archive-20261130T235959999999Z"
+NEWER = "main.db.archive-20261201T000000000000Z"
+
+
+def _archive(path: Path, name: str, *costs: UnrecordedCost) -> Path:
+    """An archived unrecorded-cost file with these costs."""
+    ledger = path.with_name(name)
+    unrecorded_path(ledger).touch()
+    for cost in costs:
+        save_unrecorded_cost(ledger, cost)
+    return unrecorded_path(ledger)
+
+
+def _spend(month: str, day: str, *lines: str) -> tuple[str, ...]:
+    options = [option for line in lines for option in ("--archived-line", line)]
+    totals = ("--month-total-usd", month, "--day-total-usd", day)
+    return ("opening-spend", "main", *totals, *options)
+
+
+def test_archived_costs_are_shown_by_the_month_of_their_reservation(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = UnrecordedCost("a", 7, NOVEMBER, "no usable cost: None")
+    _archive(path, OLDER, old, UnrecordedCost("b", 10, YESTERDAY))
+    _archive(path, NEWER, UnrecordedCost("c", 200, TODAY), UnrecordedCost("d", 1, NOVEMBER))
+    assert refused(human, "opening-spend", "main")
+    shown = capsys.readouterr().out.splitlines()
+    first = shown.index("Archived costs of 2026-11, 0.000008 in total:")
+    assert shown[first + 1 :] == [
+        f"  {OLDER}.unrecorded:1: call 'a', reserved at '{NOVEMBER}', cost 0.000007, because"
+        " 'no usable cost: None'",
+        f"  {NEWER}.unrecorded:2: call 'd', reserved at '{NOVEMBER}', cost 0.000001",
+        "Archived costs of 2026-12, 0.000210 in total:",
+        f"  {OLDER}.unrecorded:2: call 'b', reserved at '{YESTERDAY}', cost 0.000010",
+        f"  {NEWER}.unrecorded:1: call 'c', reserved at '{TODAY}', cost 0.000200",
+        "Of these, this month: 0.000210, and today: 0.000200. Add what the provider's totals lack"
+        " to the totals you enter.",
+        "Enter what the ledger lacks for earlier months with other-cost, but use settle for a call"
+        " that is open in this ledger.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("month", "day", "warned"),
+    [
+        ("0.00021", "0.0002", []),
+        ("0.000209", "0.0002", ["month"]),
+        ("0.00021", "0.000199", ["day"]),
+        ("0", "0", ["month", "day"]),
+    ],
+)
+def test_a_total_below_the_archived_costs_warns(
+    path: Path,
+    human: Human,
+    capsys: pytest.CaptureFixture[str],
+    month: str,
+    day: str,
+    warned: list[str],
+) -> None:
+    _archive(path, NEWER, UnrecordedCost("b", 10, YESTERDAY), UnrecordedCost("c", 200, TODAY))
+    assert human.run(*_spend(month, day)) == 0
+    output = capsys.readouterr().out
+    for period in ("month", "day"):
+        warning = f"WARNING: the total for the {period} is below its archived costs"
+        assert (warning in output) is (period in warned)
+    assert spending(path, human.clock) == (micro_usd(month), micro_usd(day))
+
+
+def test_costs_of_only_this_month_or_only_earlier_ones_show_only_their_advice(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    this_month, earlier = "Of these, this month", "for earlier months with other-cost"
+    file = _archive(path, NEWER, UnrecordedCost("b", 10, YESTERDAY))
+    assert refused(human, "opening-spend", "main")
+    output = capsys.readouterr().out
+    assert this_month in output
+    assert earlier not in output
+    file.unlink()
+    _archive(path, NEWER, UnrecordedCost("a", 10, NOVEMBER))
+    assert refused(human, "opening-spend", "main")
+    output = capsys.readouterr().out
+    assert this_month not in output
+    assert earlier in output
+
+
+def test_the_same_month_of_another_year_is_not_this_month(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _archive(path, NEWER, UnrecordedCost("a", 10, "2025-12-24T00:00:00.000000Z"))
+    assert refused(human, "opening-spend", "main")
+    assert "Of these, this month" not in capsys.readouterr().out
+
+
+def test_archived_files_without_costs_or_a_ledger_are_listed(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    empty = _archive(path, OLDER)
+    path.with_name(OLDER).touch()
+    path.with_name(f"{OLDER}-journal").touch()
+    separated = path.with_name(f"{NEWER}-journal")
+    separated.touch()
+    assert human.run(*_spend("0", "0")) == 0
+    output = capsys.readouterr().out
+    assert f"Archived without any costs: {empty}" in output
+    assert f"Archived without its ledger: {separated}" in output
+    assert output.count("Archived without its ledger") == 1
+
+
+def test_an_archived_call_that_the_ledger_has_is_shown_as_open_or_settled(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    open_for_calls(path, human.clock)
+    with open_ledger(path, human.clock) as ledger:
+        with ledger.write() as writer:
+            for call in ("open", "settled", "other"):
+                writer.reserve(call, 9)
+        with ledger.write() as writer:
+            entry = writer.settle("settled", 3)
+    costs = [UnrecordedCost(call, 5, START) for call in ("open", "settled", "missing")]
+    _archive(path, NEWER, *costs, UnrecordedCost("other", 5, NOVEMBER))
+    assert refused(human, "opening-spend", "main")
+    has = ". This ledger has the call, "
+    shown = [line for line in capsys.readouterr().out.splitlines() if NEWER in line]
+    # The ledger reserved `other` at another time, so that line is about another call.
+    assert [line.partition("0.000005")[2] for line in shown] == [
+        "",
+        f"{has}open and counted as its reservation",
+        f"{has}settled at 0.000003 by entry {entry}",
+        "",
+    ]
+
+
+# Damaged lines
+
+
+def test_a_damaged_line_must_be_stated_by_its_file_and_number(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = _archive(path, NEWER, UnrecordedCost("b", 10, YESTERDAY))
+    with file.open("ab") as lines:
+        lines.write(b"cut\x1b[2J\noff\n")
+    assert refused(human, *_spend("1", "1"))
+    [output, error] = capsys.readouterr()
+    assert "Damaged archived lines, with an unknown day or cost:" in output
+    assert f"  {file.name}:2: starts with b'cut\\x1b[2J', SHA-256" in output
+    assert "New opening spend" not in output
+    assert f"--archived-line FILE:LINE:YYYY-MM-DD:USD: {file.name}:2, {file.name}:3\n" in error
+
+    second, third = f"{file.name}:2:2026-12-24:0.0003", f"{file.name}:3:2026-12-01:0.004"
+    assert refused(human, *_spend("1", "1", second))
+    assert capsys.readouterr().err.endswith(f"YYYY-MM-DD:USD: {file.name}:3\n")
+    assert human.run(*_spend("0.00431", "0.000299", second, third)) == 0
+    output = capsys.readouterr().out
+    assert "Archived costs of 2026-12, 0.004310 in total:" in output
+    assert "stated as 0.000300 on 2026-12-24" in output
+    assert "Of these, this month: 0.004310, and today: 0.000300." in output
+    assert "Damaged archived lines" not in output
+    assert "WARNING: the total for the day" in output
+    assert "WARNING: the total for the month" not in output
+
+
+def test_a_damaged_line_of_an_earlier_month_is_only_shown(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name in (OLDER, "main.db.archive-20251224T000000000000Z"):
+        _archive(path, name).write_bytes(b"cut off\n")
+    assert human.run(*_spend("0", "0")) == 0
+    output = capsys.readouterr().out
+    assert output.count(".unrecorded:1: starts with b'cut off'") == 2
+    assert "for earlier months with other-cost" in output
+
+
+def test_a_damaged_line_of_an_earlier_month_can_still_be_stated(path: Path, human: Human) -> None:
+    file = _archive(path, OLDER)
+    file.write_bytes(b"cut off\n")
+    assert human.run(*_spend("0", "0", f"{file.name}:1:2026-11-30:0.01")) == 0
+
+
+@pytest.mark.parametrize("name", ["main.db.archive-old", "main.db.archive-20270101T000000000000Z"])
+def test_a_damaged_line_archived_at_an_unknown_or_later_time_must_be_stated(
+    path: Path, human: Human, name: str
+) -> None:
+    _archive(path, name).write_bytes(b"cut off\n")
+    assert refused(human, *_spend("0", "0"))
+
+
+def test_an_intact_line_without_a_valid_time_must_be_stated(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = _archive(path, NEWER, UnrecordedCost("a", 5, "\x1b[2J"))
+    assert refused(human, *_spend("0", "0"))
+    assert "reserved at '\\x1b[2J'" in capsys.readouterr().out
+    assert human.run(*_spend("0.000005", "0", f"{file.name}:1:2026-12-23:0.000005")) == 0
+
+
+@pytest.mark.parametrize(
+    ("lines", "error"),
+    [
+        (["{file}:1:2026-12-24:1"], "these are not damaged archived lines: {file}:1"),
+        (["{file}:3:2026-12-24:1"], "these are not damaged archived lines: {file}:3"),
+        (["other:2:2026-12-24:1"], "these are not damaged archived lines: other:2"),
+        (["{file}:2:2026-12-24:1", "{file}:2:2026-12-23:1"], "a line more than once"),
+        (["{file}:2:2026-12-25:1"], "a day that has not begun"),
+    ],
+)
+def test_a_stated_line_that_does_not_fit_is_refused(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str], lines: list[str], error: str
+) -> None:
+    file = _archive(path, NEWER, UnrecordedCost("b", 10, YESTERDAY))
+    with file.open("ab") as damaged:
+        damaged.write(b"cut off\n")
+    assert refused(human, *_spend("2", "2", *(line.format(file=file.name) for line in lines)))
+    assert error.format(file=file.name) in capsys.readouterr().err
+
+
+def test_an_archived_file_that_changes_at_the_prompt_refuses_the_entry(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _archive(path, NEWER)
+    human.at_prompt = lambda: _archive(path, NEWER, UnrecordedCost("b", 10, YESTERDAY))
+    before = path.read_bytes()
+    assert human.run(*_spend("0", "0")) == 1
+    assert "has changed" in capsys.readouterr().err
+    assert path.read_bytes() == before
+
+
+def test_an_archived_file_that_cannot_be_read_refuses_the_entry(path: Path, human: Human) -> None:
+    unrecorded_path(path.with_name(NEWER)).mkdir()
+    assert human.run(*_spend("0", "0")) == 1
+    assert human.prompts == 0

@@ -11,6 +11,7 @@ class Action(StrEnum):
     SETTLE = "to be settled"
     SKIP = "nothing to do"
     ASK = "needs a human"
+    ARCHIVE = "cannot be handled in this ledger"
 
 
 @dataclass(frozen=True)
@@ -22,14 +23,22 @@ class CheckedLine:
     why: str
 
     def __str__(self) -> str:
-        cost = self.saved.cost
-        content = (
-            f"starts with {self.saved.text[:200]!r}, SHA-256 {self.saved.line.sha256}"
-            if cost is None
-            else f"call {cost.call_id!r}, reserved at {cost.reserved_at!r}, cost"
-            f" {usd(cost.micro_usd)}" + (f", because {cost.reason!r}" if cost.reason else "")
+        return (
+            f"Line {self.saved.line.number}: {content(self.saved)}: {self.action}, because"
+            f" {self.why}"
         )
-        return f"Line {self.saved.line.number}: {content}: {self.action}, because {self.why}"
+
+
+def content(saved: SavedLine) -> str:
+    """What a line holds, or how it starts if it is damaged."""
+    cost = saved.cost
+    if cost is None:
+        return f"starts with {saved.text[:200]!r}, SHA-256 {saved.line.sha256}"
+    reason = f", because {cost.reason!r}" if cost.reason else ""
+    return (
+        f"call {cost.call_id!r}, reserved at {cost.reserved_at!r}, cost {usd(cost.micro_usd)}"
+        f"{reason}"
+    )
 
 
 def check_lines(saved_lines: list[SavedLine], entries: list[Entry]) -> list[CheckedLine]:
@@ -56,7 +65,7 @@ def check_lines(saved_lines: list[SavedLine], entries: list[Entry]) -> list[Chec
         elif cost is None:
             result = Action.ASK, "it is damaged"
         elif cost.call_id not in reserved:
-            result = Action.ASK, "the ledger does not have this call"
+            result = Action.ARCHIVE, "the ledger does not have this call"
         elif cost.reserved_at != reserved[cost.call_id].written_at:
             result = Action.ASK, "the ledger has another time for this call"
         elif cost.call_id in settled:

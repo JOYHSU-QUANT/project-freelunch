@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from freelunch.admin import commands
+from freelunch.admin.console import admin_lock
 from freelunch.ledger import Kind, Mark, MissingLedgerError, ledger_path, open_ledger
 from freelunch.state import LockHeldError, run_lock
 from tests.admin.conftest import Human
@@ -67,6 +67,7 @@ def test_create_with_an_invalid_name_is_refused(
         ".archive-20261201T000000000000Z",
         ".archive-20261201T000000000000Z-journal",
         ".archive-20261201T000000000000Z.unrecorded",
+        ".backup-20261201T000000000000Z",
     ],
 )
 def test_create_refuses_a_name_that_has_or_had_a_ledger(
@@ -79,7 +80,7 @@ def test_create_refuses_a_name_that_has_or_had_a_ledger(
     assert human.prompts == 0
     assert _files() == sorted([existing.name, *LOCKS])
     assert existing.read_bytes() == b"old"
-    assert str(existing) in capsys.readouterr().err
+    assert f"{existing}; use replace or restore" in capsys.readouterr().err
 
 
 def test_files_of_other_ledgers_do_not_count(human: Human) -> None:
@@ -140,7 +141,7 @@ def test_create_is_refused_while_another_admin_command_holds_its_lock(
     human: Human, capsys: pytest.CaptureFixture[str]
 ) -> None:
     Path("data").mkdir()
-    with commands._admin_lock(ledger_path("main")):
+    with admin_lock(ledger_path("main")):
         assert human.run(*CREATE) == 1
     assert human.prompts == 0
     assert "another admin command" in capsys.readouterr().err
@@ -236,7 +237,7 @@ def test_a_failed_move_is_refused_and_leaves_no_ledger(
 
 def test_create_holds_the_admin_lock_until_the_ledger_has_its_name(human: Human) -> None:
     def move(source: Path, target: Path) -> None:
-        with pytest.raises(LockHeldError), commands._admin_lock(ledger_path("main")):
+        with pytest.raises(LockHeldError), admin_lock(ledger_path("main")):
             pass
         os.rename(source, target)
 

@@ -3,14 +3,18 @@
 import hashlib
 import json
 import os
+import re
 import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from freelunch.ledger.errors import UnreadableLedgerError
+from freelunch.ledger.files import flush
 from freelunch.ledger.paths import unrecorded_path
 from freelunch.ledger.store import UnrecordedLine
+
+RESERVED_AT = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})T[0-9:.]+Z")
 
 
 @dataclass(frozen=True)
@@ -19,6 +23,12 @@ class UnrecordedCost:
     micro_usd: int
     reserved_at: str
     reason: str | None = None  # Why it is not the reported cost, for the settlement to store.
+
+    @property
+    def reserved_day(self) -> str | None:
+        """The UTC day of the reservation, unless its time is not one."""
+        time = RESERVED_AT.fullmatch(self.reserved_at)
+        return time[1] if time else None
 
 
 @dataclass(frozen=True)
@@ -65,17 +75,7 @@ def save_unrecorded_cost(
             if file.read(1) != b"\n":  # An earlier write stopped partway through its line.
                 line = b"\n" + line
         file.write(line)
-    # On Linux and macOS a new file is safe only once its folder is flushed as well. Windows
-    # cannot open a folder, and flushes only a file opened for writing.
-    [targets, flags] = (
-        ([path, path.parent], os.O_RDONLY) if os.name == "posix" else ([path], os.O_RDWR)
-    )
-    for target in targets:
-        descriptor = os.open(target, flags)
-        try:
-            sync(descriptor)
-        finally:
-            os.close(descriptor)
+    flush(path, sync)
 
 
 def read_unrecorded_costs(ledger: Path) -> list[SavedLine]:

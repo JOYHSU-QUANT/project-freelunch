@@ -444,6 +444,27 @@ def test_a_file_that_is_not_a_database_is_unreadable(
     assert path.read_bytes() == content
 
 
+def test_a_database_without_tables_is_unreadable(tmp_path: Path, clock: ControlledClock) -> None:
+    path = tmp_path / "main.db"
+    with raw(path) as connection:
+        connection.execute("PRAGMA user_version = 1")  # Writes the first page, but no table.
+    assert path.stat().st_size > 0
+    with pytest.raises(UnreadableLedgerError, match="it is empty"):
+        open_ledger(path, clock)
+
+
+def test_an_empty_file_is_unreadable_and_keeps_the_files_beside_it(
+    tmp_path: Path, clock: ControlledClock
+) -> None:
+    path = tmp_path / "main.db"
+    for name in ("main.db", "main.db-journal", "main.db-wal"):
+        (tmp_path / name).touch()
+    for read_only in (True, False):
+        with pytest.raises(UnreadableLedgerError, match="it is empty"):
+            open_ledger(path, clock, read_only=read_only)
+    assert len(list(tmp_path.iterdir())) == 3
+
+
 def test_a_damaged_database_is_unreadable(path: Path, clock: ControlledClock) -> None:
     content = path.read_bytes()
     path.write_bytes(content[:100] + b"\xff" * (len(content) - 100))

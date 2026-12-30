@@ -123,6 +123,15 @@ def test_the_number_of_an_entry_or_line_is_a_whole_number_above_zero() -> None:
         ["other-cost", "main", "--conversion", " "],
         ["income", "main", "--month", "2026-13"],
         ["refund", "main", "--original", "0"],
+        ["settle", "main", "--line", "0"],
+        ["replace", "main", "--mark", "live"],
+        ["restore", "main", "--reason", " "],
+        ["opening-spend", "main", "--archived-line", "file:1:2026-12-24"],
+        ["opening-spend", "main", "--archived-line", "file:0:2026-12-24:1"],
+        ["opening-spend", "main", "--archived-line", "file:1:2026-02-30:1"],
+        ["opening-spend", "main", "--archived-line", "file:1:20261224:1"],
+        ["opening-spend", "main", "--archived-line", "file:1:2026-12-24:-1"],
+        ["opening-spend", "main", "--archived-line", "file:1:2026-12-24:1:2"],
     ],
 )
 def test_an_invalid_command_line_is_refused(

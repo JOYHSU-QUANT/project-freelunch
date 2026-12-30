@@ -10,9 +10,10 @@ import pytest
 
 from freelunch.admin import commands
 from freelunch.admin.commands import main
+from freelunch.admin.console import admin_lock
 from freelunch.ledger import Kind, open_ledger
 from freelunch.state import run_lock
-from tests.admin.conftest import Human, refused
+from tests.admin.conftest import Human, refused, spending
 from tests.conftest import START, ControlledClock
 from tests.ledger.conftest import crash_during_a_write, create_main, entries
 from tests.worker import CRASH, exit_code, start_worker
@@ -64,12 +65,6 @@ def ready(path: Path, human: Human) -> Path:
 def old_ledger() -> Path:
     """A ledger from long ago, so the real clock of any computer can write to it."""
     return create_main(ControlledClock("2000-01-01T00:00:00Z"))
-
-
-def _spending(path: Path, clock: ControlledClock) -> tuple[int | None, int | None]:
-    latest = entries(path, clock)[-1]
-    assert latest.kind is Kind.OPENING_SPEND
-    return latest.amount_micro_usd, latest.daily_micro_usd
 
 
 # Writing and confirming
@@ -304,7 +299,7 @@ def test_stop_is_refused_at_once_while_another_admin_command_writes(
     path: Path, clock: ControlledClock, capsys: pytest.CaptureFixture[str]
 ) -> None:
     before = path.read_bytes()
-    with commands._admin_lock(path):
+    with admin_lock(path):
         assert exit_code(start_worker(_stop_is_refused, START)) == 0
         assert main(STOP, clock) == 1
     assert path.read_bytes() == before
@@ -314,7 +309,7 @@ def test_stop_is_refused_at_once_while_another_admin_command_writes(
 @pytest.mark.parametrize("command", CONFIRMED)
 def test_no_two_admin_commands_write_at_once(ready: Path, human: Human, command: str) -> None:
     before = ready.read_bytes()
-    with commands._admin_lock(ready):
+    with admin_lock(ready):
         assert human.run(*CONFIRMED[command]) == 1
     assert ready.read_bytes() == before
     assert human.run(*CONFIRMED[command]) == 0
@@ -327,7 +322,7 @@ def test_only_opening_spend_resume_lift_and_settle_need_the_run_lock(
     with run_lock(ready):
         refused = command in ("opening-spend", "resume", "lift", "settle")
         assert human.run(*CONFIRMED[command]) == refused
-        with commands._admin_lock(ready):  # A refusal released it.
+        with admin_lock(ready):  # A refusal released it.
             pass
 
 
@@ -504,7 +499,7 @@ def test_opening_spend_records_what_the_ledger_lacks(
         writer.reserve("settled", 900_000)
         writer.correct(writer.settle("settled", 200_000), 100_000)
     assert human.run(*SPENDING) == 0
-    assert _spending(path, human.clock) == (2_700_000, 200_000)
+    assert spending(path, human.clock) == (2_700_000, 200_000)
     output = capsys.readouterr().out
     assert "Already counted this month: 0.300000" in output
     assert "Already counted today: 0.300000" in output
@@ -516,12 +511,12 @@ def test_opening_spend_records_what_the_ledger_lacks(
 def test_repeating_opening_spend_adds_only_the_difference(path: Path, human: Human) -> None:
     assert human.run(*SPENDING) == 0
     assert human.run(*_opening_spend("4", "0.75")) == 0
-    assert _spending(path, human.clock) == (1_000_000, 250_000)
+    assert spending(path, human.clock) == (1_000_000, 250_000)
 
 
 def test_opening_spend_is_recorded_even_when_zero(path: Path, human: Human) -> None:
     assert human.run(*ZERO_SPENDING) == 0
-    assert _spending(path, human.clock) == (0, 0)
+    assert spending(path, human.clock) == (0, 0)
 
 
 def test_negative_differences_are_raised_to_zero_and_shown(
@@ -530,7 +525,7 @@ def test_negative_differences_are_raised_to_zero_and_shown(
     assert human.run(*SPENDING) == 0
     capsys.readouterr()
     assert human.run(*ZERO_SPENDING) == 0
-    assert _spending(path, human.clock) == (0, 0)
+    assert spending(path, human.clock) == (0, 0)
     output = capsys.readouterr().out
     assert "for the month: 0.000000, raised from -3.000000 (total 0.000000)" in output
     assert "for the day: 0.000000, raised from -0.500000 (total 0.000000)" in output
@@ -543,7 +538,7 @@ def test_a_monthly_amount_below_the_daily_one_is_raised_to_it_and_shown(
     assert human.run(*_opening_spend("3", "0")) == 0
     capsys.readouterr()
     assert human.run(*_opening_spend("3.1", "0.4")) == 0
-    assert _spending(path, human.clock) == (400_000, 400_000)
+    assert spending(path, human.clock) == (400_000, 400_000)
     output = capsys.readouterr().out
     assert "for the month: 0.400000, raised from 0.100000 (total 3.100000)" in output
     assert "for the day: 0.400000 (total 0.400000)" in output
@@ -594,16 +589,6 @@ def test_opening_spend_is_refused_while_not_stopped(
     assert human.run(*SPENDING) == 1
     assert ready.read_bytes() == before
     assert "needs an active stop" in capsys.readouterr().err
-
-
-def test_opening_spend_is_refused_while_archived_files_exist(
-    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
-) -> None:
-    archived = path.with_name("main.db.archive-20261201T000000000000Z.unrecorded")
-    archived.touch()
-    assert human.run(*SPENDING) == 1
-    assert human.prompts == 0
-    assert str(archived) in capsys.readouterr().err
 
 
 def test_opening_spend_is_refused_while_unrecorded_costs_wait_for_repair(

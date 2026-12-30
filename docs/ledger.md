@@ -64,6 +64,7 @@ for modules, model calls, and errors.
 | No run lock | The commands for a stop, block, other cost, income, refund, credit purchase, and correction never need it. |
 | Admin lock | Every `admin` write, stop included, takes `<name>.db.admin-lock` without waiting, so only one `admin` command writes at a time. A run never takes it, so stop works while the agent runs. |
 | When to lock | Create, replace, and restore hold it for the whole command. Stop takes it at once. Every other write takes the admin lock, then any run lock it needs, only after the human types `yes`, reads the state again, and releases both after the write, so a command waiting at its prompt never blocks stop. |
+| Backup lock | A backup takes only the admin lock, at once and for the whole command, so it works while the agent runs. |
 | Lock order | `admin` takes the admin lock first, then any run lock it needs, and releases both on any refusal. |
 | Before locking | Every command except create, replace, and restore, such as stop, a correction, or a show, checks that it exists, showing the resolved path, before it creates any lock file. Replace and restore show the resolved path and require only that `data/` exists, so they still recover a lost ledger or an interrupted archive. |
 | Reading only | A command that only shows opens the ledger read-only and creates no file. |
@@ -89,6 +90,7 @@ for modules, model calls, and errors.
 | Final names | The ledger `<name>.db`, its SQLite companion files, its unrecorded-cost file `<name>.db.unrecorded`, its run lock `<name>.db.lock`, and its admin lock `<name>.db.admin-lock`. |
 | Name timestamps | `YYYYMMDDTHHMMSSffffffZ` in UTC from the injected clock, e.g. `20261224T031500123456Z`, because Windows forbids `:` in file names. One attempt uses one timestamp for every file it names. |
 | Temporary name | `<name>.db.tmp-<timestamp>`, plus SQLite's own companion suffixes. |
+| Backup name | `<name>.db.backup-<timestamp>`. |
 | Archive names | `<name>.db.archive-<timestamp>` followed by the archived file's suffix after `<name>.db`, e.g. `x.db.archive-<timestamp>`, `x.db.archive-<timestamp>-journal`, and `x.db.archive-<timestamp>.unrecorded`. Lock files are never archived. |
 | No overwrite | Create temporary files exclusively. Move a file only under the run lock, after checking that the target is absent, with one atomic `os.rename`; only `admin` creates these names, and only under the lock. A collision refuses the attempt; never add a counter. |
 | Startup names | Startup checks only the exact final paths of the ledger and its unrecorded-cost file. |
@@ -98,6 +100,7 @@ for modules, model calls, and errors.
 | Install check | Immediately before moving the prepared ledger to its final name, require that no SQLite companion file exists at a final name, and refuse the attempt otherwise. The run and admin locks keep every other writer out, so a companion file there can only come from an earlier crash. |
 | Clock in tests | A test that repeats an attempt advances the controlled clock, so each attempt gets new names. |
 | Unreadable | An unreadable ledger never means zero spending. |
+| Empty file | Refuse a file of zero bytes before SQLite opens it, because SQLite would delete the files beside it. |
 | Missing parts | A missing file, table, trigger, first entry, test/live mark, or schema version makes the ledger unreadable. |
 | Damage | A failed SQLite integrity check, a gap in the entry numbers, a row that refers to a missing entry, or an entry whose months do not add up to its amount makes the ledger unreadable. |
 | WAL file | A file in WAL mode is unreadable. |
@@ -117,6 +120,19 @@ for modules, model calls, and errors.
 | Upgrades | Add upgrade rules here before the current version passes 1. |
 | Matching model | Fake models require test ledgers, and real providers require live ledgers. |
 | Test ledgers | They follow the same rules and are excluded from experiment results. |
+
+## Back up
+
+`admin backup` saves a copy of a ledger beside it.
+
+| Backup | Rule |
+|---|---|
+| Content | Copy the whole ledger as of one moment, without a write in progress. |
+| No confirmation | Write at once, without a confirmation or a terminal, because it changes no existing file. |
+| Durability | Flush the file and, on Linux and macOS, its folder, then read it back and compare it. |
+| Shown | Show its file name, mark, creation time, latest entry time, and entry count. |
+| Unrecorded costs | Warn that the unrecorded-cost file is not in the backup. |
+| Failed backup | Its file may stay, and is refused as a restore source if it is unreadable. |
 
 ## Create or restore
 
@@ -140,19 +156,33 @@ flowchart TD
 | Run lock | Hold it until the ledger has its final name. |
 | Admin lock | Hold it for the whole command, so a stop during a create, replace, or restore refuses at once. The new ledger starts stopped. |
 | Manual copies | Never copy a backup into place by hand. |
-| Create | Refuse if a ledger, SQLite companion file, unrecorded-cost file, or archive of one exists for the same ledger name. |
-| Replace or restore | Use a separate explicit command whenever old or archived files exist. |
+| Create | Refuse if a ledger, SQLite companion file, unrecorded-cost file, archive of one, or backup exists for the same ledger name. |
+| Replace or restore | Use a separate explicit command whenever old files, archived files, or backups exist, with a reason that the new entry stores. |
+| Replace | `admin replace` installs an empty ledger. |
+| Restore | `admin restore` installs a copy of a backup or an archived ledger. |
+| Restore source | Name a file in `data/` that is a backup or an archived ledger of the same ledger name, listed without this input. |
+| Refused sources | Refuse an unreadable source, which includes another schema version, and a source with another mark. |
+| Old ledger | It is the ledger at the final name or, without one, the latest archived ledger. |
+| Restore confirmation | Show the creation time, latest entry time, and entry count of the source and the old ledger. |
+| Restore warning | Warn of each of these that differs, or that no readable old ledger exists to compare with. |
+| Restored entries | Append the restore entry, a stop, and a block, and name the source in the reason of both controls. |
 | Test/live mark | Replacing or restoring keeps the old or archived ledger's mark. |
 | Live after test | Create the live ledger under a new name, because a ledger name keeps its mark. |
 | Live ledgers | `admin` creates only test ledgers until the real provider milestone. |
 | Unreadable old mark | A human must state the mark explicitly. |
-| Archived ledgers | Open an archived ledger only read-only. It counts as unreadable when a journal is archived beside it or when any archived journal for the name has no archived ledger with the same timestamp, so the human states the mark and restore refuses it as a source. |
-| Archive | Include the old ledger, its SQLite companion files, and its unrecorded-cost file, moved in that order. A readable old ledger is first opened for writing and read, which rolls back any interrupted write, and closed, so no journal is left beside it. The ledger goes first, so a failed or interrupted move leaves no ledger at the final name, which prevents a run. |
-| Names | Git must ignore the temporary and archive names. |
+| Only backups | Without an old or archived ledger, a restore keeps the mark of its source, and a replacement needs a stated mark. |
+| Other marks | Refuse a mark that differs from that of any readable old ledger, archived ledger, or backup of the name. |
+| Archived ledgers | Open an archived ledger only read-only. It counts as unreadable without a journal that it may need, so the human states the mark and restore refuses it as a source. |
+| Needed journal | An archived ledger may need the journal beside it, and a journal without its ledger belongs to the latest ledger archived before it. A journal with an empty or zeroed start is not needed, because its write had not changed the ledger. |
+| Archive | Include the old ledger, its SQLite companion files, and its unrecorded-cost file, moved in that order. An interrupted write is first rolled back if that makes the ledger readable, so a journal left beside a readable one is not needed. The ledger goes first, so a failed or interrupted move leaves no ledger at the final name, which prevents a run. |
+| Rollback check | For a backup too, try the rollback on a copy first, because SQLite deletes the journal even if the ledger stays unreadable. |
+| Unreadable cost file | Refuse to archive an unrecorded-cost file that cannot be read or is not a regular file, because opening spend could not show it. |
+| Late clock | Warn before a replacement if the clock is behind the old ledger's latest entry, because an archive's name tells its month. |
+| Names | Git must ignore the temporary, archive, and backup names. |
 | Unique names | Every attempt uses new temporary and archive names. |
 | Leftover temporary file | Leave it in place and never reuse it. |
 | Existing files | Never overwrite or delete files. |
-| Interruption | Before the move, the missing final ledger prevents a run and the same command can be repeated. |
+| Interruption | Before the move, the missing final ledger prevents a run and the same command can be repeated, which keeps the files archived so far. |
 
 | Opening spend | Rule |
 |---|---|
@@ -160,14 +190,17 @@ flowchart TD
 | Unrecorded costs | Refuse opening spend while the ledger's unrecorded-cost file exists, because its calls count as their reservations until `admin repair`, which can lower them. |
 | Open calls | List those of the current UTC month with a warning to settle any with a known cost first, because opening spend subtracts their reservations. |
 | Test ledger totals | Enter 0 for both, or a chosen amount to test a limit, because a fake model has no provider. |
-| Archived files | Until `admin` can show their costs, it refuses opening spend while any archived file for the name exists. |
-| Archived costs | Show every archived unrecorded-cost file, grouped by reservation month. |
-| Orphaned companions | Show every archived companion file that has no archived ledger with the same timestamp, such as the `-journal` of an unreadable ledger whose archive was interrupted. |
-| Damaged lines | Show each with its file and line number and exit. The human reruns with the call period and amount for each line, named by file and line number. |
+| Archived costs | Show every line of every archived unrecorded-cost file, grouped by reservation month, with the total of each month. |
+| Archived calls in the ledger | Mark each whose reservation the ledger has as open or settled. The human settles an open one instead of entering it as other cost, which would count it twice. |
+| Orphaned companions | Show every other archived file that has no archived ledger with the same timestamp, such as the `-journal` of an unreadable ledger whose archive was interrupted. |
+| Damaged lines | Show each with its file and line number, and refuse until the human states the UTC day and cost of its call, named by file and line number. |
+| Unknown time | Treat a line without a valid reservation time as damaged. |
+| Earlier damaged lines | Only show a damaged line whose file was archived in an earlier UTC month, because it cannot hold a call of the current month. |
 | Date | Show the UTC date for confirmation and refuse the entry if the day changes afterward. |
 | Totals | After the stop, a human reads and enters the provider totals for the current UTC month and day. |
-| Missing monthly costs | Add archived costs reserved this UTC month that are missing from the provider's monthly total. |
-| Missing daily costs | Add archived costs reserved today that are missing from the provider's daily total. |
+| Missing monthly costs | The human adds archived costs reserved this UTC month that are missing from the provider's monthly total. |
+| Missing daily costs | The human adds archived costs reserved today that are missing from the provider's daily total. |
+| Total below archived costs | Show the archived costs of the month and day, and warn before the human types `yes` if an entered total is lower. |
 | Zero | Require explicit totals even when zero. |
 | Difference | Subtract what the ledger already counts for each period: earlier opening spend, open reservations, and settlements. |
 | Corrected settlements | Subtract what they cost after correction, even when lowered, so costs match the provider's and limits can only count too much. |
@@ -208,6 +241,7 @@ flowchart TD
     List --> Settle["Human runs settle with the line, call ID, and correct cost"]
     Settle --> Read
     Ask -->|No| Confirm["Human types yes"]
+    List --> Archive["For a call the ledger lacks, human runs backup and restores it"]
     Confirm --> Write["Settle each open call that has a line, with any required block, in one transaction"]
     Write --> Remove["Remove file"]
 ```
@@ -219,7 +253,8 @@ A repair uses the first row that applies to a line:
 | Intact, and equal to its call's settlement | Skip it |
 | Handled by an earlier entry | Skip it |
 | Damaged | Ask a human |
-| Its call is not in the ledger, was reserved at another time, or is settled at another cost | Ask a human |
+| Its call is not in the ledger | Refuse, and point to a backup and a restore |
+| Its call was reserved at another time, or is settled at another cost | Ask a human |
 | Its cost is too large to store | Ask a human |
 | Intact, and its call is open | Settle it |
 
@@ -233,7 +268,7 @@ A repair uses the first row that applies to a line:
 | File type | Read only a regular file, never a link. |
 | Damaged line | Show how it starts and its SHA-256, so a change anywhere in it while the human reads is noticed. A line with a valid checksum but values that `budget` never saves, such as a negative cost, counts as damaged. |
 | Handled lines | The settlement or correction stores the file, line number, and SHA-256 of the line's raw bytes without its newline in their own fields, never in the reason. A later run skips a line only when all three match and no call was reserved after that entry. The file prevents new reservations, so a later one means the entry handled a line of an earlier file. |
-| Replaced or restored ledger | Use [create or restore](#create-or-restore) instead, which archives the file and counts its costs in opening spend. |
+| Unknown call | Back up the ledger and [restore](#create-or-restore) that backup, which keeps the history, archives the file, and shows its costs for opening spend. |
 
 `admin settle` records a cost that a human states for one call, with or without a file:
 
@@ -244,7 +279,7 @@ A repair uses the first row that applies to a line:
 | Block | Block if the cost exceeds the reservation. |
 | Lines | Accept only a line that a repair would ask about, and only for its own call if the line is intact and the ledger has that call. |
 | Nothing to correct | If the call already counts as the stated cost, close the line with a zero correction that names it. Without a line, refuse. |
-| Other call | If the ledger does not have the call of an intact line, the human may name another call. `admin` warns that no entry will hold the line's cost and says how to enter it. |
+| Unknown call | Refuse an intact line whose call the ledger does not have, because no entry could hold its cost. |
 | Above the reservation | Before settling an open call, warn that the limits keep counting the amount even if it is corrected later. |
 | Call not saved | If the cost could not be saved, the file may have no line for it, a damaged one, or an intact one. A repair handles an intact line. Otherwise the human uses the call ID and cost from the error that ended the run. |
 | Opening spend entered after the call | Lowering the call, with `settle` or `correct`, warns that this opening spend can now be too low, because it left out what the call counted for then. In the call's month, enter opening spend again. Later, enter what that month lacks as an other cost. |
