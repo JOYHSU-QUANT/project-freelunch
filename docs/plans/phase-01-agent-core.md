@@ -131,13 +131,16 @@ flowchart LR
 | 2 | Overrun | The full cost and block details are recorded, and further calls are blocked. |
 | 2 | Failed settlement | The unrecorded cost is saved and further calls are refused. |
 | 2 | Failed save | An unrecorded cost that cannot be saved ends the process with its call ID and amount. |
-| 3a | Human entries | Other costs, income, refunds, credit purchases, and corrections are recorded in the right months. A refund that takes the amount refunded above its original, in total or in one month, shows a warning before `yes`. |
+| 3a | Human entries | Other costs, income, refunds, credit purchases, and corrections are recorded in the right months. |
+| 3a | Refund warning | A refund that takes the amount refunded above its original, in total or in one month, shows a warning before `yes`. |
 | 3b | Crash recovery | Open reservations settle at their reserved amounts. |
 | 3b | Repair | Unrecorded costs are settled after a failed settlement. |
 | 3b | Repair reruns | Damaged and unmatched lines are handled by line number, a handled line is skipped on a later run, an identical line elsewhere in the file is not, and on a human rerun a damaged or unmatched line whose call is already settled correctly closes with a zero correction. |
 | 3b | Repair without a file | `admin` settles or corrects a call by its ID and amount, with the same block rule. |
 | 3c | Backup | `admin backup` makes a complete copy, even during a run. |
-| 3c | Restore source | A backup with another mark or schema version is refused, and `admin` shows the creation time, latest entry, and entry count of the backup and the old ledger, with a warning if they do not match. |
+| 3c | Restore source | A backup with another mark or schema version is refused. |
+| 3c | Restore confirmation | `admin` shows the creation time, latest entry time, and entry count of the backup and the old ledger. |
+| 3c | Restore warning | A backup created at another time than the old ledger, or with later entries, shows a warning before `yes`. |
 | 3c | Install check | A companion file at a final name refuses a replace or restore before the move. |
 | 3c | Archive order | An interrupted or failed archive leaves no ledger at the final name. |
 | 3c | Archived journal | An archived ledger whose journal was archived beside it or separated from it is unreadable, needs a stated mark, and is refused as a restore source. |

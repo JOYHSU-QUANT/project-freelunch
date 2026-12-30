@@ -10,6 +10,7 @@ from tests.conftest import START
 from tests.ledger.conftest import entries
 
 WHY = ("--reason", "hosting")
+WHOLE = ("--month", "2026-10", "--through", "2026-12")
 
 
 @pytest.fixture
@@ -50,7 +51,9 @@ def test_a_cost_for_several_months_is_spread_over_them(
     path: Path, human: Human, capsys: pytest.CaptureFixture[str]
 ) -> None:
     months = ("--month", "2026-12", "--through", "2027-02")
-    assert human.run("other-cost", "main", "--amount-usd", "0.0001", *months, *WHY) == 0
+    arguments = ("other-cost", "main", "--amount-usd", "0.0001", *months, *WHY)
+    assert human.run(*arguments, "--conversion", "ECB") == 0
+    assert entries(path, human.clock)[-1].conversion == "ECB"
     assert _months(path, human) == {"2026-12": 34, "2027-01": 33, "2027-02": 33}
     lines = capsys.readouterr().out.splitlines()
     assert ["  2026-12: 0.000034", "  2027-01: 0.000033", "  2027-02: 0.000033"] == [
@@ -64,6 +67,13 @@ def test_months_in_the_wrong_order_are_refused(
     months = ("--month", "2026-12", "--through", "2026-11")
     assert _refused(human, "other-cost", "main", "--amount-usd", "1", *months, *WHY)
     assert "2026-11 is before 2026-12" in capsys.readouterr().err
+
+
+def test_a_cost_of_only_a_later_month_is_refused(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _refused(human, "other-cost", "main", "--amount-usd", "1", "--month", "2027-01", *WHY)
+    assert "paid in 2027-01 yet" in capsys.readouterr().err
 
 
 def test_income_counts_in_the_month_it_was_received(
@@ -112,7 +122,7 @@ def test_a_credit_purchase_counts_in_no_month(
         ("other-cost", "main", "--month", "2026-12"),
         ("income", "main", "--month", "2026-12"),
         ("credit-purchase", "main"),
-        ("refund", "main", "--original", "4"),
+        ("refund", "main", "--original", "4", *WHOLE),
     ],
 )
 def test_an_amount_of_zero_is_refused(
@@ -125,8 +135,9 @@ def test_an_amount_of_zero_is_refused(
 # Refunds
 
 
-def _refund(cost: int, amount: str, *more: str) -> tuple[str, ...]:
-    return ("refund", "main", "--original", str(cost), "--amount-usd", amount, *WHY, *more)
+def _refund(cost: int, amount: str, *more: str, months: tuple[str, ...] = WHOLE) -> tuple[str, ...]:
+    original = ("--original", str(cost))
+    return ("refund", "main", *original, "--amount-usd", amount, *WHY, *months, *more)
 
 
 def test_a_refund_counts_in_the_months_of_its_original(
@@ -158,7 +169,7 @@ def test_a_refund_counts_in_the_months_of_its_original(
 def test_a_refund_for_part_of_the_period_counts_only_there(
     path: Path, human: Human, cost: int, months: tuple[str, ...], stored: dict[str, int]
 ) -> None:
-    assert human.run(*_refund(cost, "0.00005", *months)) == 0
+    assert human.run(*_refund(cost, "0.00005", months=months)) == 0
     assert _months(path, human) == stored
 
 
@@ -167,14 +178,15 @@ def test_a_refund_for_part_of_the_period_counts_only_there(
     [
         (("--month", "2026-09"), "must be months the original counts in"),
         (("--month", "2026-12", "--through", "2027-01"), "must be months the original counts in"),
-        (("--month", "2026-12", "--through", "2026-11"), "must be months the original counts in"),
+        (("--month", "2026-12", "--through", "2026-11"), "2026-11 is before 2026-12"),
+        ((), "all of them are --month 2026-10 --through 2026-12"),
         (("--through", "2026-12"), "--through needs --month"),
     ],
 )
 def test_a_refund_for_other_months_is_refused(
     human: Human, capsys: pytest.CaptureFixture[str], cost: int, months: tuple[str, ...], error: str
 ) -> None:
-    assert _refused(human, *_refund(cost, "0.00005", *months))
+    assert _refused(human, *_refund(cost, "0.00005", months=months))
     assert error in capsys.readouterr().err
 
 
@@ -200,7 +212,7 @@ def test_only_refunds_above_the_corrected_original_are_warned_about_before_the_p
     [
         ([], "0.000035", ("--month", "2026-10"), None),  # One micro-USD can come from rounding.
         ([], "0.000036", ("--month", "2026-10"), "for 2026-10 are 0.000036, above its 0.000034"),
-        ([50], "0.00005", (), None),  # The halves store 18 and 18 of the 34 in 2026-10.
+        ([50], "0.00005", WHOLE, None),  # The halves store 18 and 18 of the 34 in 2026-10.
         ([50], "0.00002", ("--month", "2026-12"), "for 2026-12 are 0.000036, above its 0.000033"),
     ],
 )
@@ -217,7 +229,7 @@ def test_refunds_above_one_month_of_the_original_are_warned_about(
     with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
         for micro_usd in refunds:
             writer.refund(cost, micro_usd)
-    assert human.run(*_refund(cost, amount, *months)) == 0
+    assert human.run(*_refund(cost, amount, months=months)) == 0
     warnings = [line for line in capsys.readouterr().out.splitlines() if "WARNING" in line]
     assert warnings == ([f"WARNING: the refunds {warning}"] if warning else [])
 
@@ -242,6 +254,18 @@ def test_a_refund_written_while_the_human_reads_refuses_another(
     human.at_prompt = refund
     assert human.run(*_refund(cost, "0.0001")) == 1
     assert len(entries(path, human.clock)) == 5
+
+
+def test_a_converted_original_is_shown_with_its_conversion(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        income = writer.income(100, "2026-12", conversion="EUR 90, ECB")
+    assert human.run(*_refund(income, "0.00005", months=())) == 0
+    assert _months(path, human) == {"2026-12": 50}
+    output = capsys.readouterr().out
+    assert "Entry 4: income on 2026-12-24, converted from 'EUR 90, ECB': 0.000100" in output
+    assert "Conversion: none, although the original has one" in output
 
 
 # Corrections
@@ -275,6 +299,18 @@ def test_a_correction_stores_the_difference_from_all_earlier_ones(
 def test_an_entry_can_be_corrected_to_zero(path: Path, human: Human, cost: int) -> None:
     assert human.run(*_correct(cost, "0")) == 0
     assert _months(path, human) == {"2026-10": -34, "2026-11": -33, "2026-12": -33}
+
+
+def test_the_correction_of_a_converted_amount_needs_a_conversion_unless_it_is_zero(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        income = writer.income(100, "2026-12", conversion="EUR 90, ECB")
+    assert _refused(human, *_correct(income, "0.00005"))
+    assert "needs --conversion" in capsys.readouterr().err
+    assert human.run(*_correct(income, "0.00005", "--conversion", "EUR 45, ECB")) == 0
+    assert entries(path, human.clock)[-1].conversion == "EUR 45, ECB"
+    assert human.run(*_correct(income, "0")) == 0
 
 
 def test_a_correction_that_changes_nothing_is_refused(
@@ -324,7 +360,7 @@ def test_a_correction_that_leaves_refunds_above_their_original_warns(
 # Choosing the original
 
 
-@pytest.mark.parametrize(("command", "listed"), [("refund", [4, 7]), ("correct", [4, 5, 7])])
+@pytest.mark.parametrize(("command", "listed"), [("refund", [4, 7, 8]), ("correct", [4, 5, 7, 8])])
 def test_without_an_original_the_entries_to_choose_from_are_listed(
     path: Path,
     human: Human,
@@ -337,6 +373,7 @@ def test_without_an_original_the_entries_to_choose_from_are_listed(
         writer.refund(cost, 30)
         writer.reserve("a", 100)
         writer.settle("a", 50)
+        writer.income(5, "2026-12")
         writer.correct(cost, 90)
     assert human.run(command, "main") == 1
     lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("Entry ")]

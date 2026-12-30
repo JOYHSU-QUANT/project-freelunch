@@ -339,6 +339,14 @@ def test_income_cannot_count_in_a_later_month(ledger: Ledger) -> None:
         writer.income(5, "2027-01")
 
 
+def test_only_a_cost_of_several_months_can_count_in_later_ones(ledger: Ledger) -> None:
+    cost = _cost(ledger, 4, ["2027-01", "2027-02"])
+    assert ledger.months(cost) == {"2027-01": 2, "2027-02": 2}
+    for months in (["2027-01"], ["2027-01", "2027-01"]):
+        with pytest.raises(RejectedEntryError, match="paid in 2027-01 yet"):
+            _cost(ledger, 4, months)
+
+
 def test_a_preview_equals_what_is_then_stored(ledger: Ledger) -> None:
     cost = _cost(ledger, 100, QUARTER)
     _correct(ledger, cost, 71)

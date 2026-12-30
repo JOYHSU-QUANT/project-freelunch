@@ -116,6 +116,13 @@ def test_an_entry_number_is_a_whole_number_above_zero() -> None:
         ["create", "main", "--mark", "live"],
         ["stop", "main", "--rea", "an abbreviated option"],
         ["opening-spend", "main", "--month-total-usd", "-1", "--day-total-usd", "0"],
+        ["other-cost", "main", "--amount-usd", "-1"],
+        ["other-cost", "main", "--month", "2026-13"],
+        ["other-cost", "main", "--through", "2026-1"],
+        ["other-cost", "main", "--reason", " "],
+        ["other-cost", "main", "--conversion", " "],
+        ["income", "main", "--month", "2026-13"],
+        ["refund", "main", "--original", "0"],
     ],
 )
 def test_an_invalid_command_line_is_refused(

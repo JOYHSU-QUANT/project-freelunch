@@ -24,7 +24,7 @@ In each of **three consecutive calendar months**, received income must cover ope
 |---|---|
 | Included | Model API, hosting, domains, paid tools, and platform and payment fees |
 | Who pays | Count them regardless of who pays or whether seed capital funds them. |
-| Timing | Use the payment month by default. |
+| Timing | Use the payment month by default, and always for a cost of a single month. |
 | Multi-month costs | Spread them evenly over the months covered. |
 | Model costs | Count them when calls are made. |
 | Credit purchases | Record the payment and count only its fee as an ordinary cost. |

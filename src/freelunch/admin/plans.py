@@ -1,4 +1,4 @@
-"""What each command that asks for a confirmation shows and writes."""
+"""What each command that adds an entry to an existing ledger shows and writes after a `yes`."""
 
 import argparse
 from collections.abc import Callable
@@ -13,6 +13,7 @@ from freelunch.ledger import (
     Ledger,
     Writer,
     archived_files,
+    check_cost_months,
     check_received_month,
     has_unrecorded_costs,
     split_evenly,
@@ -120,22 +121,34 @@ def _amount_line(period: str, total: int, missing: int, recorded: int) -> str:
 
 
 def _money_lines(
-    name: str, options: argparse.Namespace, months: dict[str, int] | None = None
+    name: str,
+    options: argparse.Namespace,
+    months: dict[str, int] | None = None,
+    original: Entry | None = None,
 ) -> list[str]:
     """What a new entry stores, from the amount to what counts in each month."""
     if options.amount_usd == 0:
         raise RefusedError("the amount must be above zero")
     return [
         f"New {name}: {usd(options.amount_usd)}, because {options.reason!r}",
-        *_conversion_lines(options),
+        _conversion_line(options, original),
         *_month_lines(months or {}),
     ]
 
 
-def _conversion_lines(options: argparse.Namespace) -> list[str]:
-    if options.conversion is None:
-        return ["Conversion: none, so it was paid in USD"]
-    return [f"Conversion: {options.conversion!r}"]
+def _conversion_line(options: argparse.Namespace, original: Entry | None = None) -> str:
+    if options.conversion is not None:
+        return f"Conversion: {options.conversion!r}"
+    if original is not None and original.conversion is not None:
+        return "Conversion: none, although the original has one"
+    return "Conversion: none, so it was paid in USD"
+
+
+def _months(options: argparse.Namespace) -> list[str]:
+    months = months_through(options.month, options.through or options.month)
+    if not months:
+        raise RefusedError(f"{options.through} is before {options.month}")
+    return months
 
 
 def _month_lines(months: dict[str, int]) -> list[str]:
@@ -146,9 +159,8 @@ def _plan_other_cost(path: Path, ledger: Ledger, today: str, options: argparse.N
     lines = describe(path, ledger, today)
     if not is_complete(options):
         return Plan(tuple(lines))
-    months = months_through(options.month, options.through or options.month)
-    if not months:
-        raise RefusedError(f"{options.through} is before {options.month}")
+    months = _months(options)
+    check_cost_months(months, today)
     shares = split_evenly(options.amount_usd, months)
     lines += _money_lines("other cost", options, shares)
     return Plan(
@@ -211,6 +223,7 @@ def _entry_line(entry: Entry, total: int) -> str:
         "of entry": entry.original_id,
         "for call": entry.call_id and repr(entry.call_id),
         "because": entry.reason and repr(entry.reason),
+        "converted from": entry.conversion and repr(entry.conversion),
     }
     shown = "".join(f", {name} {value}" for name, value in details.items() if value)
     return f"Entry {entry.id}: {entry.kind} on {entry.written_at[:10]}{shown}: {usd(total)}"
@@ -269,12 +282,12 @@ def _plan_refund(path: Path, ledger: Ledger, today: str, options: argparse.Names
     for refund in _refunds(entries, original.id):
         earlier.append(ledger.counted_months(refund.id))
         lines.append(f"Earlier refund: {_entry_line(refund, sum(earlier[-1].values()))}")
-    months = _refunded_months(counted, options)
     if not is_complete(options):
         return Plan(tuple(lines))
+    months = _refunded_months(counted, options)
     shares = ledger.refund_months(original.id, options.amount_usd, months)
     lines += [
-        *_money_lines(f"refund of entry {original.id}", options, shares),
+        *_money_lines(f"refund of entry {original.id}", options, shares, original),
         *_refund_warnings(counted, [*earlier, shares]),
     ]
     return Plan(
@@ -289,14 +302,19 @@ def _plan_refund(path: Path, ledger: Ledger, today: str, options: argparse.Names
     )
 
 
-def _refunded_months(counted: dict[str, int], options: argparse.Namespace) -> list[str] | None:
-    """The months of a refund for part of the period, or None for all of them."""
+def _refunded_months(counted: dict[str, int], options: argparse.Namespace) -> list[str]:
+    """The months a refund is for, which must be given if the original counts in several."""
     if options.month is None:
         if options.through is not None:
             raise RefusedError("--through needs --month")
-        return None
-    months = months_through(options.month, options.through or options.month)
-    if not months or not counted.keys() >= set(months):
+        if len(counted) > 1:
+            raise RefusedError(
+                "the original counts in several months, so say which ones the refund is for;"
+                f" all of them are --month {min(counted)} --through {max(counted)}"
+            )
+        return list(counted)
+    months = _months(options)
+    if not counted.keys() >= set(months):
         raise RefusedError("the refunded months must be months the original counts in")
     return months
 
@@ -316,6 +334,11 @@ def _plan_correction(path: Path, ledger: Ledger, today: str, options: argparse.N
     difference = amount - total
     if difference == 0:
         raise RefusedError(f"entry {original.id} already counts as {usd(amount)}")
+    if amount and original.conversion is not None and options.conversion is None:
+        raise RefusedError(
+            f"entry {original.id} was converted from another currency, so the correct amount"
+            " needs --conversion as well"
+        )
     changes = ledger.correction_months(original.id, amount)
     corrected = {month: counted[month] + changes[month] for month in counted}
     refunded_id = original.original_id or original.id
@@ -327,7 +350,7 @@ def _plan_correction(path: Path, ledger: Ledger, today: str, options: argparse.N
     lines += [
         f"New correction of entry {original.id}: {usd(difference)}, which makes it {usd(amount)},"
         f" because {options.reason!r}",
-        *_conversion_lines(options),
+        _conversion_line(options, original),
         *_month_lines(changes),
         *_refund_warnings(refunded, refunds),
     ]

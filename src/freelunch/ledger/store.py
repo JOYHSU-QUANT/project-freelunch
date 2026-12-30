@@ -137,6 +137,15 @@ def utc_day(now: datetime) -> str:
     return utc_text(now)[:10]
 
 
+def check_cost_months(months: list[str], now: str) -> None:
+    """Refuse a cost of only one month (`YYYY-MM`) after the one of `now`, a UTC day or time."""
+    if len(months) == 1 and months[0] > now[:7]:
+        raise RejectedEntryError(
+            f"a cost cannot have been paid in {months[0]} yet; only a cost of several months can"
+            " count in later ones"
+        )
+
+
 def check_received_month(month: str, now: str) -> None:
     """Refuse income from a month (`YYYY-MM`) after the one of `now`, a UTC day or time."""
     if month > now[:7]:
@@ -451,7 +460,9 @@ class Writer:
         reason: str | None = None,
         conversion: str | None = None,
     ) -> int:
-        """A cost spread evenly over the months (`YYYY-MM`) it covers."""
+        """A cost in the month (`YYYY-MM`) it was paid, or spread evenly over all it covers."""
+        months = list(dict.fromkeys(months))
+        check_cost_months(months, self._now)
         return self._append(
             Kind.OTHER_COST,
             split_evenly(micro_usd, months),

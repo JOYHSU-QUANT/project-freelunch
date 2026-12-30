@@ -134,8 +134,8 @@ def parser() -> argparse.ArgumentParser:
     add_original(refund)
     add_months(
         refund,
-        "for part of the period, the first month it is for",
-        "for part of the period, the last month it is for",
+        "the first month it is for, needed if the original counts in several",
+        "the last month it is for, if there are several",
     )
     add_money(
         "credit-purchase",
@@ -146,7 +146,8 @@ def parser() -> argparse.ArgumentParser:
         add_money(
             "correct",
             "Correct the amount of a settlement, other cost, income, or refund.",
-            "the correct whole amount, not the difference",
+            "the correct whole amount, not the difference, with any conversion rounded as for the"
+            " original",
         )
     )
     return top
