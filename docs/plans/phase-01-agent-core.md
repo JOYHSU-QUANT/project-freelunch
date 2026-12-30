@@ -144,8 +144,10 @@ flowchart LR
 | 3c | Restore source | A backup with another mark or schema version is refused. |
 | 3c | Restore confirmation | `admin` shows the creation time, latest entry time, and entry count of the backup and the old ledger. |
 | 3c | Restore warning | If the creation time, latest entry time, or entry count differs, a warning before `yes` names each difference and lists the money entries that would be lost. |
+| 3c | Restored back | After a restore and entering lost entries again, restoring the first ledger marks the ones it already has. |
 | 3c | Install check | A companion file at a final name refuses a replace or restore before the move. |
 | 3c | Archive order | An interrupted or failed archive leaves no ledger at the final name. |
+| 3c | Flushed folder | A failed flush of the archived files keeps a ledger from being installed. One after the install shows a warning. |
 | 3c | Archived journal | An archived ledger that may need a journal beside it or separated from it is unreadable, needs a stated mark, and is refused as a restore source. Older archives and one whose journal holds no write stay usable. |
 | 3c | Unreadable cost file | A replace or restore refuses to archive an unrecorded-cost file that opening spend could not show. |
 | 3c | Late clock | A replacement warns when the clock is behind the old ledger's latest entry. |

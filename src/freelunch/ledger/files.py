@@ -25,11 +25,20 @@ def holds_a_write(journal: Path) -> bool:
 
 def flush(path: Path, sync: Callable[[int], None]) -> None:
     """Return only once a file is on disk under its name."""
-    # On Linux and macOS a new file is safe only once its folder is flushed as well. Windows
-    # cannot open a folder, and flushes only a file opened for writing.
-    [targets, flags] = (
-        ([path, path.parent], os.O_RDONLY) if os.name == "posix" else ([path], os.O_RDWR)
-    )
+    # Windows flushes only a file opened for writing.
+    _flush_each([path], os.O_RDONLY if os.name == "posix" else os.O_RDWR, sync)
+    flush_folder(path.parent, sync)
+
+
+def flush_folder(folder: Path, sync: Callable[[int], None] = os.fsync) -> None:
+    """Return only once the names of a folder's files are on disk, on Linux and macOS.
+
+    Windows cannot open a folder, so there this does nothing.
+    """
+    _flush_each([folder] if os.name == "posix" else [], os.O_RDONLY, sync)
+
+
+def _flush_each(targets: list[Path], flags: int, sync: Callable[[int], None]) -> None:
     for target in targets:
         descriptor = os.open(target, flags)
         try:

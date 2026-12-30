@@ -11,7 +11,7 @@ import pytest
 from freelunch.admin import commands
 from freelunch.admin.commands import main
 from freelunch.admin.console import admin_lock
-from freelunch.ledger import Kind, open_ledger
+from freelunch.ledger import Kind, flush_folder, open_ledger
 from freelunch.state import run_lock
 from tests.admin.conftest import Human, refused, spending
 from tests.conftest import START, ControlledClock
@@ -560,6 +560,7 @@ def test_the_real_command_asks_at_the_terminal_and_changes_real_files() -> None:
         "ask": input,
         "rename": os.rename,
         "remove": os.remove,
+        "flush": flush_folder,
     }
 
 

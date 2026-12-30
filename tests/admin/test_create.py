@@ -204,6 +204,19 @@ def _crash_during_creation(now: str) -> None:
     Human(CrashingClock(now)).run(*CREATE)
 
 
+def test_a_new_ledger_that_cannot_be_flushed_is_shown_with_a_warning(
+    human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fail(folder: Path) -> None:
+        raise OSError(5, "I/O error")
+
+    assert human.run(*CREATE, flush=fail) == 0
+    assert ledger_path("main").exists()
+    output = capsys.readouterr().out
+    assert "Created. It is stopped and blocked." in output
+    assert "WARNING: a power failure could undo this" in output
+
+
 @pytest.mark.parametrize("crash", [_crash_before_the_move, _crash_during_creation])
 def test_an_interrupted_creation_leaves_no_ledger_and_can_be_repeated(
     human: Human,

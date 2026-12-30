@@ -26,6 +26,7 @@ class Session:
     ask: Callable[[str], str]
     rename: Callable[[Path, Path], None]
     remove: Callable[[Path], None]
+    flush: Callable[[Path], None]  # A folder, after its files moved.
 
     @property
     def today(self) -> str:

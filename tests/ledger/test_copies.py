@@ -26,6 +26,7 @@ from freelunch.ledger import (
     archived_costs,
     archived_ledgers,
     backups,
+    flush_folder,
     open_copy,
     open_ledger,
     read_copy,
@@ -94,6 +95,13 @@ def test_a_copy_is_flushed_to_disk_by_default(ledger: Ledger, backup: Path) -> N
     folder = [backup.parent.stat().st_ino] if os.name == "posix" else []
     assert flushed == [backup.stat().st_ino, *folder]
     assert (save_copy.__kwdefaults__ or {})["sync"] is os.fsync
+
+
+def test_a_folder_is_flushed_where_the_system_needs_it(tmp_path: Path) -> None:
+    flushed: list[int] = []
+    flush_folder(tmp_path, sync=lambda file: flushed.append(os.fstat(file).st_ino))
+    assert flushed == ([tmp_path.stat().st_ino] if os.name == "posix" else [])
+    assert (flush_folder.__defaults__ or ()) == (os.fsync,)
 
 
 def test_a_copy_that_cannot_be_flushed_is_an_error(ledger: Ledger, backup: Path) -> None:

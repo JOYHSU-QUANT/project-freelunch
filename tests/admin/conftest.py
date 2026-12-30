@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from freelunch.admin.commands import main
-from freelunch.ledger import Kind, ledger_path, unrecorded_path
+from freelunch.ledger import Kind, flush_folder, ledger_path, unrecorded_path
 from tests.conftest import ControlledClock
 from tests.ledger.conftest import create_main, entries
 
@@ -31,6 +31,7 @@ class Human:
         *arguments: str,
         rename: Callable[[Path, Path], None] = os.rename,
         remove: Callable[[Path], None] = os.remove,
+        flush: Callable[[Path], None] = flush_folder,
     ) -> int:
         return main(
             arguments,
@@ -39,6 +40,7 @@ class Human:
             ask=self.ask,
             rename=rename,
             remove=remove,
+            flush=flush,
         )
 
 

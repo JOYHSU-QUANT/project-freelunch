@@ -1,5 +1,6 @@
 """Backing up a ledger, and replacing or restoring it."""
 
+import errno
 import os
 from collections.abc import Callable
 from contextlib import AbstractContextManager
@@ -637,6 +638,60 @@ def test_a_separated_journal_does_not_keep_an_older_archive_from_being_restored(
     assert human.run(*command) == 0
 
 
+@pytest.mark.parametrize("command", [REPLACE, _restore()])
+def test_archived_files_that_cannot_be_flushed_keep_a_ledger_from_being_installed(
+    backed_up: Path, human: Human, capsys: pytest.CaptureFixture[str], command: tuple[str, ...]
+) -> None:
+    def fail(folder: Path) -> None:
+        assert folder == backed_up.parent
+        raise OSError(errno.EIO, "I/O error")
+
+    assert human.run(*command, flush=fail) == 1
+    assert "I/O error; no ledger was installed, so run the command again" in capsys.readouterr().err
+    assert not backed_up.exists()
+    human.clock.advance(seconds=1)
+    assert human.run(*command) == 0
+
+
+def test_an_installed_ledger_that_cannot_be_flushed_is_shown_with_a_warning(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    moved: list[bool] = []
+
+    def fail_second(folder: Path) -> None:
+        moved.append(path.exists())
+        if len(moved) == 2:
+            raise OSError(errno.EIO, "I/O error")
+
+    assert human.run(*REPLACE, flush=fail_second) == 0
+    assert moved == [False, True]  # After the archive, and after the move.
+    output = capsys.readouterr().out
+    assert "Replaced. It is stopped and blocked." in output
+    assert "WARNING: a power failure could undo this" in output
+
+
+def test_a_restore_interrupted_before_the_cost_file_moves_still_shows_its_cost(
+    backed_up: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _save_cost(backed_up)
+
+    def fail_second(source: Path, target: Path) -> None:
+        if source.name.endswith(".unrecorded"):
+            raise PermissionError(13, "in use")
+        os.rename(source, target)
+
+    assert human.run(*_restore(), rename=fail_second) == 1
+    assert not backed_up.exists()
+    human.clock.advance(seconds=1)
+    assert human.run(*_restore()) == 0
+    capsys.readouterr()
+    totals = ("--month-total-usd", "0.000005", "--day-total-usd", "0.000005")
+    assert human.run("opening-spend", "main", *totals) == 0
+    output = capsys.readouterr().out
+    assert "Archived costs of 2026-12, 0.000005 in total:" in output
+    assert "call 'a'" in output
+
+
 # Restoring
 
 
@@ -724,6 +779,47 @@ def test_a_restore_lists_the_money_entries_it_leaves_out(
     ]
 
 
+def test_an_entry_that_was_entered_again_is_not_entered_twice_after_restoring_back(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        writer.other_cost(100, ["2026-12"], reason="server")  # In every ledger.
+    assert human.run("backup", "main") == 0
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        kept = [
+            writer.other_cost(80, ["2026-12"], reason="server"),
+            writer.credit_purchase(60, reason="credits"),
+        ]
+        writer.correct(kept[0], 100, reason="late bill")
+    human.clock.advance(seconds=1)
+    capsys.readouterr()
+    assert human.run(*_restore()) == 0
+    assert "Enter it only if it is not the same" not in capsys.readouterr().out
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        writer.other_cost(80, ["2026-12"], reason="server")
+        writer.other_cost(100, ["2026-11"], reason="server")
+        writer.other_cost(100, ["2026-12"], reason="host")
+        writer.income(100, "2026-12", reason="server")
+        writer.credit_purchase(61, reason="credits")
+        again = [
+            writer.other_cost(90, ["2026-12"], reason="server"),
+            writer.credit_purchase(60, reason="credits"),
+        ]
+        writer.other_cost(100, ["2026-12"], reason="server")
+        writer.correct(again[0], 100, reason="typo")
+    human.clock.advance(seconds=1)
+    assert human.run(*_restore(f"main.db.archive-{LATER_ATTEMPT}")) == 0
+    output = capsys.readouterr().out
+    marked = {
+        int(line.split()[1].rstrip(":")): int(line.rpartition(" ")[2])
+        for line in output.splitlines()
+        if "Enter it only if it is not the same" in line
+    }
+    # Each entry that the restored ledger has is matched only once.
+    assert marked == dict(zip(again, kept, strict=True))
+    assert "WARNING: the old ledger was restored too" in output
+
+
 def test_a_call_that_is_open_in_both_ledgers_is_not_left_out(
     path: Path, human: Human, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -758,7 +854,7 @@ def test_a_restore_warns_about_a_copy_with_a_later_entry(
     human.answer = "no"
     capsys.readouterr()
     assert human.run(*_restore()) == 1
-    warning = f"WARNING: main.db.backup-{LATER_ATTEMPT} has a later entry, {LATER}, and 4 entries."
+    warning = f"WARNING: main.db.backup-{LATER_ATTEMPT} has a later entry, {LATER}, and 4 entries,"
     assert warning in capsys.readouterr().out
 
 

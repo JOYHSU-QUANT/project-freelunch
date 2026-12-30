@@ -2,7 +2,6 @@
 
 import argparse
 import os
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -95,7 +94,8 @@ def create(path: Path, options: argparse.Namespace, session: Session) -> str:
         _check_prepared(prepared, today, written_at)
         _require_unused(path)
         session.rename(prepared, path)
-    return f"Created. {NEXT}"
+        warning = _flush_installed(path, session)
+    return f"Created. {NEXT}{warning}"
 
 
 def replace_or_restore(path: Path, options: argparse.Namespace, session: Session) -> str:
@@ -115,8 +115,9 @@ def replace_or_restore(path: Path, options: argparse.Namespace, session: Session
         _show_leftovers(path)
         session.confirm()
         _install(path, options, session, view, view.mark)
+        warning = _flush_installed(path, session)
     done = "Replaced" if view.source is None else "Restored"
-    return f"{done}. {HISTORY}"
+    return f"{done}. {HISTORY}{warning}"
 
 
 @dataclass(frozen=True)
@@ -169,7 +170,8 @@ def _inspect(path: Path, options: argparse.Namespace, clock: UtcClock, *, roll_b
             lines += _differences(source, old)
         lines += [
             f"WARNING: {file.name} has a later entry, {copy.latest_at}, and {copy.entry_count}"
-            " entries. If its history is the one to keep, answer no and restore from it."
+            " entries, and is not compared here. If its history is the one to keep, answer no and"
+            " restore from it."
             for file, copy in copies.items()
             if copy.latest_at > source.latest_at
         ]
@@ -298,7 +300,7 @@ def _install(
             reason=options.reason,
         )
     _check_prepared(prepared, view.today, written_at)
-    _archive(path, archive, session.rename)
+    _archive(path, archive, session)
     try:
         # Only a crash can have left a companion file, which SQLite would apply to the new ledger.
         _refuse_existing([path, *companion_paths(path)])
@@ -314,14 +316,32 @@ def _check_prepared(prepared: Path, today: str, written_at: str) -> None:
     _refuse_existing(companion_paths(prepared))
 
 
-def _archive(path: Path, archive: Path, rename: Callable[[Path, Path], None]) -> None:
+def _flush_installed(path: Path, session: Session) -> str:
+    """A warning if a power failure could still bring back what was at the final name."""
+    try:
+        session.flush(path.parent)
+    except OSError as error:
+        return (
+            f" WARNING: a power failure could undo this, because {path.parent.resolve()} could not"
+            f" be flushed to disk: {error}. After one, run backup to see which ledger is in place."
+        )
+    return ""
+
+
+def _archive(path: Path, archive: Path, session: Session) -> None:
     for file in _files_to_archive(path):
         target = archive.with_name(archive.name + file.name.removeprefix(path.name))
         try:
             _refuse_existing([target])  # A move on Linux would replace it.
-            rename(file, target)
+            session.rename(file, target)
         except (OSError, RefusedError) as error:
             raise RefusedError(f"cannot archive {file}: {error}; {AGAIN}") from error
+    try:
+        session.flush(path.parent)
+    except OSError as error:
+        raise RefusedError(
+            f"the archived files may not be on disk: {error}; no ledger was installed, so {AGAIN}"
+        ) from error
 
 
 def _show_leftovers(path: Path) -> None:

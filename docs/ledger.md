@@ -167,8 +167,9 @@ flowchart TD
 | Refused sources | Refuse an unreadable source, which includes another schema version, and a source with another mark. |
 | Old ledger | It is the ledger at the final name or, without one, the latest archived ledger. |
 | Restore confirmation | Show the creation time, latest entry time, and entry count of the source and the old ledger. |
-| Restore warning | Warn of each of these that differs, that no readable old ledger exists to compare with, or that another readable copy has a later entry, with its entry count. A later entry does not mean more history, because a replacement starts empty. |
+| Restore warning | Warn of each of these that differs, that no readable old ledger exists to compare with, or that another readable copy has a later entry, with its entry count, because only the old ledger is compared. A later entry does not mean more history, because a replacement starts empty. |
 | Left out | List every money entry that a readable old ledger has and the restored one will lack, with its corrections. Show lost settled calls as one total per month, and each lost open call on its own, because an archived unrecorded-cost file can hold its cost too. |
+| Entered again | Mark each other cost, income, refund, and credit purchase that the restored ledger already has with the same reason, amount, and months. Warn if the old ledger was restored too, because what a human entered again can be in both in another form. |
 | Old controls | Show the active stops and blocks of a readable old ledger, also when it is already archived. |
 | Restored entries | Append the restore entry, a stop, and a block, and name the source in the reason of both controls. |
 | Test/live mark | Replacing or restoring keeps the old or archived ledger's mark. |
@@ -187,6 +188,7 @@ flowchart TD
 | Unique names | Every attempt uses new temporary and archive names. |
 | Leftover temporary file | Leave it in place and never reuse it. |
 | Existing files | Never overwrite or delete files. |
+| Durability | On Linux and macOS, flush the folder after the archive, before the move, and again after it. A failure before the move refuses it. One after it warns, because the ledger is already in place. |
 | Interruption | Before the move, the missing final ledger prevents a run and the same command can be repeated, which keeps the files archived so far. |
 
 | Opening spend | Rule |

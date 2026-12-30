@@ -25,6 +25,7 @@ from freelunch.ledger import (
     ClockBehindError,
     LedgerError,
     MissingLedgerError,
+    flush_folder,
     ledger_path,
     open_ledger,
     require_ledger,
@@ -47,10 +48,11 @@ def main(
     ask: Callable[[str], str] = input,
     rename: Callable[[Path, Path], None] = os.rename,
     remove: Callable[[Path], None] = os.remove,
+    flush: Callable[[Path], None] = flush_folder,
 ) -> int:
     """Run one command and return its exit status."""
     options = parser().parse_args(arguments)
-    session = Session(clock, interactive, ask, rename, remove)
+    session = Session(clock, interactive, ask, rename, remove, flush)
     try:
         path = ledger_path(options.ledger)
         if options.command == "create":

@@ -13,6 +13,7 @@ from freelunch.ledger.errors import (
     RejectedEntryError,
     UnreadableLedgerError,
 )
+from freelunch.ledger.files import flush_folder
 from freelunch.ledger.money import MAX_MICRO_USD, split_evenly
 from freelunch.ledger.paths import (
     archive_path,
@@ -96,6 +97,7 @@ __all__ = [
     "check_received_month",
     "companion_paths",
     "create_ledger",
+    "flush_folder",
     "has_unrecorded_costs",
     "ledger_path",
     "open_copy",
