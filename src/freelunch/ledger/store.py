@@ -117,6 +117,15 @@ class Spending:
 
 
 @dataclass(frozen=True)
+class OpenCall:
+    """A reserved call without a settlement, which counts as its reservation until it has one."""
+
+    call_id: str
+    reserved_micro_usd: int
+    reserved_at: str
+
+
+@dataclass(frozen=True)
 class UnrecordedLine:
     """The line of an unrecorded-cost file that a settlement or correction handles."""
 
@@ -212,6 +221,18 @@ class Ledger:
         with _errors_as(UnreadableLedgerError):
             rows = self._connection.execute(f"{_SELECT} ORDER BY id").fetchall()
         return [_entry(row) for row in rows]
+
+    def open_calls(self) -> list[OpenCall]:
+        """Every call without a settlement, oldest first."""
+        with _errors_as(UnreadableLedgerError):
+            rows = self._connection.execute(
+                "SELECT call_id, amount_micro_usd, written_at FROM entries AS reservation"
+                " WHERE kind = 'reservation' AND NOT EXISTS ("
+                "SELECT 1 FROM entries"
+                " WHERE kind = 'settlement' AND call_id = reservation.call_id"
+                ") ORDER BY id"
+            ).fetchall()
+        return [OpenCall(*row) for row in rows]
 
     def active(self, control: Literal[Kind.STOP, Kind.BLOCK]) -> list[Entry]:
         """Every stop since the last resume, or every block since the last lift, oldest first.

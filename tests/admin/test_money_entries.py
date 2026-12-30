@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from freelunch.ledger import Entry, Kind, ledger_path, open_ledger
-from tests.admin.conftest import Human
+from freelunch.ledger import Entry, Kind, open_ledger
+from tests.admin.conftest import Human, refused
 from tests.conftest import START
 from tests.ledger.conftest import entries
 
@@ -24,13 +24,6 @@ def _months(path: Path, human: Human) -> dict[str, int]:
     """What the latest entry stores for each month."""
     with open_ledger(path, human.clock, read_only=True) as ledger:
         return ledger.months(len(ledger.entries()))
-
-
-def _refused(human: Human, *arguments: str) -> bool:
-    """Whether a command is refused before its prompt, without writing."""
-    path = ledger_path("main")
-    before = path.read_bytes()
-    return human.run(*arguments) == 1 and human.prompts == 0 and path.read_bytes() == before
 
 
 def test_a_cost_counts_in_the_month_it_was_paid(
@@ -65,14 +58,14 @@ def test_months_in_the_wrong_order_are_refused(
     path: Path, human: Human, capsys: pytest.CaptureFixture[str]
 ) -> None:
     months = ("--month", "2026-12", "--through", "2026-11")
-    assert _refused(human, "other-cost", "main", "--amount-usd", "1", *months, *WHY)
+    assert refused(human, "other-cost", "main", "--amount-usd", "1", *months, *WHY)
     assert "2026-11 is before 2026-12" in capsys.readouterr().err
 
 
 def test_a_cost_of_only_a_later_month_is_refused(
     path: Path, human: Human, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert _refused(human, "other-cost", "main", "--amount-usd", "1", "--month", "2027-01", *WHY)
+    assert refused(human, "other-cost", "main", "--amount-usd", "1", "--month", "2027-01", *WHY)
     assert "paid in 2027-01 yet" in capsys.readouterr().err
 
 
@@ -97,7 +90,7 @@ def test_income_counts_in_the_month_it_was_received(
 def test_income_from_a_later_month_is_refused(
     path: Path, human: Human, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert _refused(human, "income", "main", "--amount-usd", "1", "--month", "2027-01", *WHY)
+    assert refused(human, "income", "main", "--amount-usd", "1", "--month", "2027-01", *WHY)
     assert "in 2027-01 yet" in capsys.readouterr().err
 
 
@@ -128,7 +121,7 @@ def test_a_credit_purchase_counts_in_no_month(
 def test_an_amount_of_zero_is_refused(
     cost: int, human: Human, capsys: pytest.CaptureFixture[str], arguments: tuple[str, ...]
 ) -> None:
-    assert _refused(human, *arguments, "--amount-usd", "0", *WHY)
+    assert refused(human, *arguments, "--amount-usd", "0", *WHY)
     assert "must be above zero" in capsys.readouterr().err
 
 
@@ -186,7 +179,7 @@ def test_a_refund_for_part_of_the_period_counts_only_there(
 def test_a_refund_for_other_months_is_refused(
     human: Human, capsys: pytest.CaptureFixture[str], cost: int, months: tuple[str, ...], error: str
 ) -> None:
-    assert _refused(human, *_refund(cost, "0.00005", months=months))
+    assert refused(human, *_refund(cost, "0.00005", months=months))
     assert error in capsys.readouterr().err
 
 
@@ -306,7 +299,7 @@ def test_the_correction_of_a_converted_amount_needs_a_conversion_unless_it_is_ze
 ) -> None:
     with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
         income = writer.income(100, "2026-12", conversion="EUR 90, ECB")
-    assert _refused(human, *_correct(income, "0.00005"))
+    assert refused(human, *_correct(income, "0.00005"))
     assert "needs --conversion" in capsys.readouterr().err
     assert human.run(*_correct(income, "0.00005", "--conversion", "EUR 45, ECB")) == 0
     assert entries(path, human.clock)[-1].conversion == "EUR 45, ECB"
@@ -322,7 +315,7 @@ def test_a_corrected_conversion_replaces_the_original_one(
         writer.correct(cost, 0)
     human.run("refund", "main")
     assert "converted from 'EUR 60, ECB': 0.000000" in capsys.readouterr().out
-    assert _refused(human, *_correct(cost, "0.00005"))
+    assert refused(human, *_correct(cost, "0.00005"))
     assert "needs --conversion" in capsys.readouterr().err
     assert human.run(*_refund(cost, "0.00001")) == 0
     assert "although the original has one" in capsys.readouterr().out
@@ -331,7 +324,7 @@ def test_a_corrected_conversion_replaces_the_original_one(
 def test_a_correction_that_changes_nothing_is_refused(
     human: Human, capsys: pytest.CaptureFixture[str], cost: int
 ) -> None:
-    assert _refused(human, *_correct(cost, "0.0001"))
+    assert refused(human, *_correct(cost, "0.0001"))
     assert "entry 4 already counts as 0.000100" in capsys.readouterr().err
 
 
@@ -346,7 +339,7 @@ def test_a_settlement_corrected_above_its_reservation_shows_and_adds_a_block(
     assert human.run(*_correct(settlement, amount)) == 0
     output = capsys.readouterr().out
     assert "Entry 6: settlement on 2026-12-24, for call 'a': 0.000050" in output
-    shown = "New block: the call would cost 0.000101 with 0.000100 reserved"
+    shown = "New block: call 'a' would cost 0.000101 with 0.000100 reserved"
     assert (shown in output) is blocks
     assert output.count("New block") == blocks
     kinds = [entry.kind for entry in entries(path, human.clock)[6:]]
@@ -408,7 +401,7 @@ def test_a_ledger_with_nothing_to_choose_from_says_so(
 def test_an_original_without_an_amount_is_shown(
     human: Human, capsys: pytest.CaptureFixture[str], cost: int, command: str
 ) -> None:
-    assert _refused(human, command, "main", "--original", str(cost))
+    assert refused(human, command, "main", "--original", str(cost))
     [output, error] = capsys.readouterr()
     assert "because 'domain': 0.000100" in output
     assert "  2026-10: 0.000034" in output
@@ -436,5 +429,14 @@ def test_an_original_of_the_wrong_kind_is_refused(
 ) -> None:
     with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
         writer.refund(cost, 30)
-    assert _refused(human, command, "main", "--original", str(original), "--amount-usd", "1", *WHY)
+    assert refused(human, command, "main", "--original", str(original), "--amount-usd", "1", *WHY)
     assert error in capsys.readouterr().err
+
+
+def test_a_refund_of_an_original_over_two_months_must_name_them(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        cost = writer.other_cost(100, ["2026-11", "2026-12"])
+    assert refused(human, *_refund(cost, "0.00005", months=()))
+    assert "all of them are --month 2026-11 --through 2026-12" in capsys.readouterr().err

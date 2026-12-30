@@ -33,6 +33,14 @@ class ControlledClock:
         self.time += timedelta(**delta)
 
 
+class TickingClock(ControlledClock):
+    """A clock that gives a later time whenever it is read, so each transaction has its own."""
+
+    def now(self) -> datetime:
+        self.advance(seconds=1)
+        return super().now()
+
+
 class NetworkBlockedError(RuntimeError):
     """A test tried to reach a host other than loopback."""
 

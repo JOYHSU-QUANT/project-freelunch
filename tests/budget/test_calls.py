@@ -1,7 +1,6 @@
 """What a call that was sent costs, and what happens when its settlement fails."""
 
 import json
-import os
 from collections.abc import Iterator
 from datetime import datetime
 from decimal import Decimal
@@ -27,7 +26,13 @@ from freelunch.llm import (
     NotSentError,
     Reply,
 )
-from tests.budget.conftest import REQUEST, RESERVED, ActingModel, assert_rejected
+from tests.budget.conftest import (
+    REQUEST,
+    RESERVED,
+    ActingModel,
+    assert_rejected,
+    crash_during_a_call,
+)
 from tests.conftest import START, ControlledClock
 from tests.ledger.conftest import entries, raw
 from tests.worker import CRASH, exit_code, start_worker
@@ -233,15 +238,10 @@ def test_a_call_counts_in_the_day_and_month_of_its_reservation(
         assert ledger.counted_for_limits("2027-01-01") == Spending(0, 0)
 
 
-def _crash_during_a_call(path: str) -> None:
-    model = ActingModel(lambda: os._exit(CRASH))
-    Gateway(Path(path), ControlledClock(), model).call(REQUEST)
-
-
 def test_a_crash_during_a_call_leaves_its_reservation_counting(
     path: Path, clock: ControlledClock
 ) -> None:
-    assert exit_code(start_worker(_crash_during_a_call, str(path.resolve()))) == CRASH
+    assert exit_code(start_worker(crash_during_a_call, str(path.resolve()))) == CRASH
     assert entries(path, clock)[-1].kind is Kind.RESERVATION
     with open_ledger(path, clock) as ledger:
         assert ledger.counted_for_limits(START[:10]) == Spending(RESERVED, RESERVED)
@@ -343,7 +343,7 @@ def test_a_second_interrupt_while_saving_still_shows_the_cost(
     model = ActingModel(lambda: clock.advance(seconds=-1), [_reply(USD)])
     with pytest.raises(UnsavedCostError) as raised:
         Gateway(path, clock, model, save=interrupt).call(REQUEST)
-    assert "cost 200 micro-USD, which could not be settled (ClockBehindError: " in str(raised.value)
+    assert "cost 0.000200 USD, which could not be settled (ClockBehindError: " in str(raised.value)
     assert "or saved (KeyboardInterrupt: )" in str(raised.value)
 
 
@@ -356,12 +356,12 @@ def test_a_cost_that_cannot_be_saved_ends_the_process_and_shows_the_call(
         clock.advance(seconds=-1)
         unrecorded_path(path).mkdir()  # Nothing can be appended to a folder.
 
-    gateway = Gateway(path, clock, ActingModel(fail, [_reply(USD)]))
+    gateway = Gateway(path, clock, ActingModel(fail, [_reply(Decimal("12.0002"))]))
     with pytest.raises(SystemExit) as raised:
         gateway.call(REQUEST)
     assert isinstance(raised.value, UnsavedCostError)
     call_id = entries(path, clock)[-1].call_id
-    assert f"call {call_id}, reserved at 2026-12-24T03:15:01.123456Z, cost 200 micro-USD" in str(
+    assert f"call {call_id}, reserved at 2026-12-24T03:15:01.123456Z, cost 12.000200 USD" in str(
         raised.value.code
     )
     unrecorded_path(path).rmdir()

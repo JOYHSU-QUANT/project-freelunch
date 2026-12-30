@@ -4,12 +4,14 @@ from collections.abc import Iterable, Mapping
 
 from freelunch.ledger.errors import RejectedEntryError
 
+MAX_MICRO_USD = 2**63 - 1  # The largest integer SQLite can store.
+
 
 def check_micro_usd(amount: int) -> None:
     """Reject what SQLite would quietly store as an integer, such as `1.0` or `True`."""
     if type(amount) is not int:
         raise TypeError(f"micro-USD amounts are integers, not {type(amount).__name__}")
-    if abs(amount) >= 2**63:
+    if abs(amount) > MAX_MICRO_USD:
         raise RejectedEntryError("the amount is too large to store")
 
 

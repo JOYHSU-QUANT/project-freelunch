@@ -29,8 +29,8 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Admin interface | A human runs `python -m freelunch.admin <command> <ledger name>` from the repo root and gives every input as an argument. Every command needs an explicit ledger name. |
 | Amounts | Humans type USD as ASCII decimal text that fully matches `[0-9]+(\.[0-9]{1,6})?`, e.g. `--month-total-usd 12.34`, up to and including US$1,000,000. `admin` converts it exactly to micro-USD through `Decimal` and never rounds it. |
 | Corrections | Humans type the corrected amount, never a signed difference. `admin` subtracts the original entry plus all its earlier corrections. |
-| Choosing an entry | Without an entry number, refund and correct list every entry they accept with its number and current amount. |
-| Show first | A command run without its amounts or other inputs shows what it would use, including the UTC date, and exits without writing. |
+| Choosing an entry | Without an entry number, refund and correct list every entry they accept with its number and current amount. Without a call ID, settle lists the open calls. |
+| Show first | A command run without its amounts or other inputs shows what it would use, including the UTC date, and exits without writing. A repair has no inputs and always needs a terminal. It shows every line, then asks, or exits if a line needs a human. |
 | Confirmation | Except for stop, `admin` shows the entry and the UTC date, and for opening spend each amount before and after it was raised, then writes only if the human types exactly `yes`. |
 | No confirmation | Any other answer, an interrupt, or the end of input writes nothing and exits with an error. |
 | Shown controls | Except for a stop with its reason, `admin` also shows, for an existing ledger, every stop since the last resume and every block since the last lift, with each overrun's call and amounts, because one resume or lift ends them all. |
@@ -112,6 +112,13 @@ flowchart TD
 An OS file lock releases on crash. Keep this order: it ensures recovery runs alone and no
 actual cost is pending.
 
+| Recovery | Rule |
+|---|---|
+| Who | `budget` settles the open calls, and only the start of a run asks it to, while it holds the run lock. |
+| Transaction | It checks the stop, block, and unrecorded costs and settles every open call in one transaction. |
+| Refusal | It gives the same [reasons](#rejection-reasons) as a call, and settles nothing. |
+| Record | Each settlement stores that the run ended before the call was settled. |
+
 ## One call
 
 ```mermaid
@@ -159,7 +166,7 @@ Refuse when money or permissions are uncertain.
 | Missing, negative, nonnumeric, boolean, or non-finite cost (e.g. `NaN`), or zero for a paid model | Settle at the reservation |
 | Actual cost above reservation | Record full cost and block further calls |
 | Settlement write fails | Refuse further calls and save the settlement as an [unrecorded cost](ledger.md#unrecorded-costs) |
-| Unrecorded cost cannot be saved | Exit with an error showing the call ID and amount, which a human must settle through `admin` before the next run |
+| Unrecorded cost cannot be saved | Exit with an error showing the call ID and amount, which a human must settle with `admin settle` before the next run |
 
 | Handling | Rule |
 |---|---|
@@ -168,7 +175,7 @@ Refuse when money or permissions are uncertain.
 | Failed calls | `budget` returns the settled cost and the error, and the settlement stores why it does not use a reported cost. |
 | Settlement failure | `budget` returns the call ID, the amount, and the answer or error of the call. |
 | Interrupted settlement | It saves the unrecorded cost first, then lets the interrupt end the process. |
-| Unsaved cost | `budget` raises a `SystemExit`, which nothing may catch, with the call ID, reservation time, and amount. |
+| Unsaved cost | `budget` raises a `SystemExit`, which nothing may catch, with the call ID, reservation time, and amount in USD, as `admin settle` takes it. |
 | Run log | `agent` writes every rejection and settlement failure to it. |
 | Exceptions | Catch them only to handle them or raise a more specific one. |
 | Hidden errors | Never turn an error into a default, empty, or zero value. |

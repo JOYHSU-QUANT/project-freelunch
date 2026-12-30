@@ -12,7 +12,7 @@ from freelunch.admin import commands
 from freelunch.admin.commands import main
 from freelunch.ledger import Kind, open_ledger
 from freelunch.state import run_lock
-from tests.admin.conftest import Human
+from tests.admin.conftest import Human, refused
 from tests.conftest import START, ControlledClock
 from tests.ledger.conftest import crash_during_a_write, create_main, entries
 from tests.worker import CRASH, exit_code, start_worker
@@ -37,17 +37,25 @@ CONFIRMED = {
     "refund": ("refund", "main", "--original", "5", "--amount-usd", "1", "--reason", "checked"),
     "credit-purchase": ("credit-purchase", "main", "--amount-usd", "1", "--reason", "checked"),
     "correct": ("correct", "main", "--original", "5", "--amount-usd", "1", "--reason", "checked"),
+    "settle": ("settle", "main", "--call", "open", "--amount-usd", "0", "--reason", "checked"),
 }
-KINDS = {"correct": Kind.CORRECTION}  # The others are named after their command.
+KINDS = {
+    "correct": Kind.CORRECTION,
+    "settle": Kind.SETTLEMENT,
+}  # The others are named after their command.
 STOP = ("stop", "main", "--reason", "emergency")
 
 
 @pytest.fixture
 def ready(path: Path, human: Human) -> Path:
-    """A ledger with opening spend and a cost as entry 5, so every command can write to it."""
+    """A ledger with opening spend, a cost as entry 5, and an open call.
+
+    So every command can write to it.
+    """
     assert human.run(*ZERO_SPENDING) == 0
     with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
         writer.other_cost(3_000_000, ["2026-12"])
+        writer.reserve("open", 0)
     human.prompts = 0
     return path
 
@@ -209,6 +217,7 @@ def test_without_a_terminal_nothing_is_asked_or_written(
         (("credit-purchase", "main"), "--amount-usd and --reason"),
         (("refund", "main"), "--original and --amount-usd and --reason"),
         (("correct", "main"), "--original and --amount-usd and --reason"),
+        (("settle", "main"), "--call and --amount-usd and --reason"),
     ],
 )
 def test_a_command_without_its_options_shows_the_state_and_writes_nothing(
@@ -312,11 +321,11 @@ def test_no_two_admin_commands_write_at_once(ready: Path, human: Human, command:
 
 
 @pytest.mark.parametrize("command", CONFIRMED)
-def test_only_opening_spend_resume_and_lift_need_the_run_lock(
+def test_only_opening_spend_resume_lift_and_settle_need_the_run_lock(
     ready: Path, human: Human, command: str
 ) -> None:
     with run_lock(ready):
-        refused = command in ("opening-spend", "resume", "lift")
+        refused = command in ("opening-spend", "resume", "lift", "settle")
         assert human.run(*CONFIRMED[command]) == refused
         with commands._admin_lock(ready):  # A refusal released it.
             pass
@@ -540,6 +549,43 @@ def test_a_monthly_amount_below_the_daily_one_is_raised_to_it_and_shown(
     assert "for the day: 0.400000 (total 0.400000)" in output
 
 
+def test_the_real_command_asks_at_the_terminal_and_changes_real_files() -> None:
+    assert main.__kwdefaults__ == {
+        "interactive": commands.on_terminal,
+        "ask": input,
+        "rename": os.rename,
+        "remove": os.remove,
+    }
+
+
+def test_opening_spend_lists_open_calls_to_settle_first(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    warning = "WARNING: these calls are open and count as their reservations"
+    assert human.run(*ZERO_SPENDING) == 0
+    assert warning not in capsys.readouterr().out
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        writer.reserve("a", 100)
+        writer.reserve("b", 100)
+        writer.settle("b", 5)
+    assert human.run(*ZERO_SPENDING) == 0
+    output = capsys.readouterr().out
+    assert warning in output
+    assert "Open call 'a'" in output
+    assert "Open call 'b'" not in output
+    assert refused(human, *ZERO_SPENDING[:2])
+    assert warning in capsys.readouterr().out  # It is also shown before any total is given.
+    human.clock.set("2027-01-01T00:00:00Z")  # Now the call counts in an earlier month.
+    assert human.run(*ZERO_SPENDING) == 0
+    assert warning not in capsys.readouterr().out
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        writer.reserve("c", 100)
+    for later in ("2027-02-01T00:00:00Z", "2028-01-01T00:00:00Z"):
+        human.clock.set(later)
+        assert human.run(*ZERO_SPENDING) == 0
+        assert warning not in capsys.readouterr().out
+
+
 def test_opening_spend_is_refused_while_not_stopped(
     ready: Path, human: Human, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -581,7 +627,7 @@ def test_an_interrupted_write_stops_only_commands_that_just_show(
     assert human.run(command, "main") == 1
     assert "any command that writes rolls it back" in capsys.readouterr().err
     assert human.run(*CONFIRMED.get(command, STOP)) == 0
-    assert len(entries(ready, human.clock)) == 6
+    assert len(entries(ready, human.clock)) == 7
 
 
 def test_a_damaged_ledger_is_refused(

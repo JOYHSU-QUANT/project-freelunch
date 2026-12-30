@@ -6,7 +6,7 @@ from decimal import Decimal
 
 AMOUNT = re.compile(r"[0-9]+(\.[0-9]{1,6})?")
 MONTH = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
-ENTRY_ID = re.compile(r"[1-9][0-9]{0,17}")
+NUMBER = re.compile(r"[1-9][0-9]{0,17}")
 MAX_USD = 1_000_000
 MICRO_USD = 1_000_000  # In one US dollar.
 
@@ -38,9 +38,10 @@ def months_through(first: str, last: str) -> list[str]:
     return [f"{number // 12:04}-{number % 12 + 1:02}" for number in range(start, end + 1)]
 
 
-def entry_id(text: str) -> int:
-    if not ENTRY_ID.fullmatch(text):
-        raise argparse.ArgumentTypeError(f"{text!r} is not an entry number, e.g. 12")
+def number(text: str) -> int:
+    """The number of an entry or a line."""
+    if not NUMBER.fullmatch(text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number from 1, e.g. 12")
     return int(text)
 
 
@@ -108,7 +109,7 @@ def parser() -> argparse.ArgumentParser:
 
     def add_original(command: argparse.ArgumentParser) -> None:
         command.add_argument(
-            "--original", type=entry_id, help="the number of the entry, listed without this option"
+            "--original", type=number, help="the number of the entry, listed without this option"
         )
 
     add_months(
@@ -150,4 +151,21 @@ def parser() -> argparse.ArgumentParser:
             " original",
         )
     )
+    add(
+        "repair",
+        "Settle the calls in the unrecorded-cost file, then remove the file. It has no options.",
+    )
+    settle = add(
+        "settle",
+        "Settle an open call, or correct a settled one, at a cost that you state.",
+    )
+    settle.add_argument("--call", help="the call ID, listed without this option if it is open")
+    settle.add_argument("--amount-usd", type=micro_usd, help="the correct whole cost of the call")
+    settle.add_argument(
+        "--reason", type=written_text, help="how you know the cost, without personal data"
+    )
+    settle.add_argument(
+        "--line", type=number, help="the line of the unrecorded-cost file this handles, if any"
+    )
+    settle.set_defaults(conversion=None)
     return top

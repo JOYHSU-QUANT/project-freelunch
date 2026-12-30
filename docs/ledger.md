@@ -47,8 +47,8 @@ for modules, model calls, and errors.
 | Refunds | Reference the settlement, other cost, or income they return, and count only in its months. Split them in the proportions it counts for with its corrections, or over only the affected months for part of a period. Split evenly if it counts for nothing there. |
 | Refunded months | When the original counts in several months, `admin` requires the months the refund is for, even if it is for all of them. |
 | Refund conversion | `admin` shows the original's currency conversion, and says so if the refund has none. |
-| Correction conversion | `admin` requires a conversion when the original has one, unless the correct amount is zero. |
-| Corrected conversion | A correction's conversion replaces the original's in what `admin` shows and requires. |
+| Correction conversion | `admin` requires a conversion when the original has one, unless the correct amount is zero or unchanged. |
+| Corrected conversion | A correction's conversion replaces the original's in what `admin` shows and requires. `settle` takes no conversion, so use `correct` when one is needed. |
 | Refund above its original | Accept it, because exchange rates move. `admin` shows the original's amount and earlier refunds, and warns before the human types `yes`. |
 | Refund above one month | `admin` also warns when the refunds exceed what the original counts for in one of its months, beyond the micro-USD that splitting can add. |
 | Correction below its refunds | `admin` gives the same warnings for a correction. |
@@ -60,7 +60,7 @@ for modules, model calls, and errors.
 | Reasons | Stop, block, resume, and lift require a reason. |
 | Money reasons | `admin` also requires a reason for every other cost, income, refund, credit purchase, and correction. |
 | Overrun block | When a settlement or correction leaves a call's cost above its reservation, the `ledger` module, not a trigger, also appends a block in the same transaction. Record the call ID, reservation, and actual cost with the reason. |
-| Run lock | Opening spend, resume, lift, and a repair require it. |
+| Run lock | Opening spend, resume, lift, a repair, and settling a call by its ID require it. |
 | No run lock | The commands for a stop, block, other cost, income, refund, credit purchase, and correction never need it. |
 | Admin lock | Every `admin` write, stop included, takes `<name>.db.admin-lock` without waiting, so only one `admin` command writes at a time. A run never takes it, so stop works while the agent runs. |
 | When to lock | Create, replace, and restore hold it for the whole command. Stop takes it at once. Every other write takes the admin lock, then any run lock it needs, only after the human types `yes`, reads the state again, and releases both after the write, so a command waiting at its prompt never blocks stop. |
@@ -157,7 +157,8 @@ flowchart TD
 | Opening spend | Rule |
 |---|---|
 | Preconditions | Take the run lock again and require an active stop. |
-| Unrecorded costs | Refuse opening spend while the ledger's unrecorded-cost file exists, because its calls count as their reservations until a repair, which can lower them. |
+| Unrecorded costs | Refuse opening spend while the ledger's unrecorded-cost file exists, because its calls count as their reservations until `admin repair`, which can lower them. |
+| Open calls | List those of the current UTC month with a warning to settle any with a known cost first, because opening spend subtracts their reservations. |
 | Test ledger totals | Enter 0 for both, or a chosen amount to test a limit, because a fake model has no provider. |
 | Archived files | Until `admin` can show their costs, it refuses opening spend while any archived file for the name exists. |
 | Archived costs | Show every archived unrecorded-cost file, grouped by reservation month. |
@@ -197,34 +198,53 @@ flowchart TD
 | Durability | Flush each line to disk with `fsync` before continuing, and on Linux and macOS its folder as well. |
 | Startup | A file present at startup prevents a run. |
 
-For a ledger still in use, a human runs `admin` under the run lock:
+For a ledger still in use, a human runs `admin repair`:
 
 ```mermaid
 flowchart TD
-    Next{"Another line?"} -->|Yes| Line{"Line intact?"}
-    Next -->|No| Remove["Remove file"]
-    Line -->|No| Handled{"Line already handled?"}
-    Handled -->|Yes| Next
-    Handled -->|No| Human["Keep file, report the line, and exit"]
-    Line -->|Yes| Match{"Ledger state for call ID?"}
-    Match -->|Open reservation| Settle["Settle with any required block"]
-    Match -->|Equal settlement| Skip["Skip"]
-    Match -->|No match| Handled
-    Settle --> Next
-    Skip --> Next
-    Human --> Input["Human reruns with call ID and correct amount"]
-    Input --> Fix["Settle open call or correct settled one, recording the line"]
-    Fix --> Next
+    Read["Read every line"] --> Check["Check each line against the ledger"]
+    Check --> Ask{"Any line needs a human?"}
+    Ask -->|Yes| List["List those lines, write nothing, and exit"]
+    List --> Settle["Human runs settle with the line, call ID, and correct cost"]
+    Settle --> Read
+    Ask -->|No| Confirm["Human types yes"]
+    Confirm --> Write["Settle each open call that has a line, with any required block, in one transaction"]
+    Write --> Remove["Remove file"]
 ```
+
+A repair uses the first row that applies to a line:
+
+| Line | Repair |
+|---|---|
+| Intact, and equal to its call's settlement | Skip it |
+| Handled by an earlier entry | Skip it |
+| Damaged | Ask a human |
+| Its call is not in the ledger, was reserved at another time, or is settled at another cost | Ask a human |
+| Its cost is too large to store | Ask a human |
+| Intact, and its call is open | Settle it |
 
 | Repair | Rule |
 |---|---|
-| Transaction | Settle each call atomically with any required block. |
-| Human-supplied cost | Block if the settled or corrected cost exceeds the reservation. |
+| Transaction | Settle all lines and append any required blocks in one transaction, so a repair is never half done. |
 | Interruption | Skipping equal settlements makes the command safe to repeat. |
-| Completion | Remove the file only after every line is repaired. |
-| Damaged or unmatched lines | The human reruns with the call ID and correct amount for each, named by its line number. |
-| Cost too large to store | The human reruns with the call ID and correct amount for its line, as for a damaged one. |
-| Handled lines | The settlement or correction stores the file, line number, and SHA-256 of the line's raw bytes without its newline in their own fields, never in the reason. A later run skips a line only when all three match. |
-| Duplicate lines | On a human rerun, a damaged or unmatched line whose call is already settled correctly is closed with a zero correction that names the line. An intact line equal to its settlement is skipped as the flowchart shows. |
+| Completion | Remove the file only after every line is settled or skipped and the ledger is written. If it cannot be removed, the command says so and can be repeated. |
+| Order | An earlier line counts as settled when a later one is checked. |
+| Open calls without a line | Show them before the human types `yes`, because the next run settles them at their reservations. |
+| File type | Read only a regular file, never a link. |
+| Damaged line | Show how it starts and its SHA-256, so a change anywhere in it while the human reads is noticed. A line with a valid checksum but values that `budget` never saves, such as a negative cost, counts as damaged. |
+| Handled lines | The settlement or correction stores the file, line number, and SHA-256 of the line's raw bytes without its newline in their own fields, never in the reason. A later run skips a line only when all three match and no call was reserved after that entry. The file prevents new reservations, so a later one means the entry handled a line of an earlier file. |
 | Replaced or restored ledger | Use [create or restore](#create-or-restore) instead, which archives the file and counts its costs in opening spend. |
+
+`admin settle` records a cost that a human states for one call, with or without a file:
+
+| Settle | Rule |
+|---|---|
+| Inputs | The call ID, the correct cost, a reason, and the line number if the file has a line for the call. |
+| Open or settled call | Settle an open call, and correct a settled one. |
+| Block | Block if the cost exceeds the reservation. |
+| Lines | Accept only a line that a repair would ask about, and only for its own call if the line is intact and the ledger has that call. |
+| Nothing to correct | If the call already counts as the stated cost, close the line with a zero correction that names it. Without a line, refuse. |
+| Other call | If the ledger does not have the call of an intact line, the human may name another call. `admin` warns that no entry will hold the line's cost and says how to enter it. |
+| Above the reservation | Before settling an open call, warn that the limits keep counting the amount even if it is corrected later. |
+| Call not saved | If the cost could not be saved, the file may have no line for it, a damaged one, or an intact one. A repair handles an intact line. Otherwise the human uses the call ID and cost from the error that ended the run. |
+| Opening spend entered after the call | Lowering the call, with `settle` or `correct`, warns that this opening spend can now be too low, because it left out what the call counted for then. In the call's month, enter opening spend again. Later, enter what that month lacks as an other cost. |
