@@ -127,6 +127,14 @@ def test_a_last_line_without_a_newline_is_read_and_an_empty_file_has_no_lines(
     assert _read(tmp_path, b"") == []
 
 
+def test_only_a_newline_ends_a_line(tmp_path: Path) -> None:
+    lines = _read(tmp_path, b"cut\roff\x0c\r\n" + _line(TEXT) + b"\n")
+    assert [(line.line.number, line.text) for line in lines] == [
+        (1, b"cut\roff\x0c\r"),
+        (2, _line(TEXT)),
+    ]
+
+
 @pytest.mark.parametrize("length", range(0, len(_line(TEXT)), 20))
 def test_a_line_cut_off_anywhere_is_damaged(tmp_path: Path, length: int) -> None:
     [line] = _read(tmp_path, _line(TEXT)[:length] + b"\n")

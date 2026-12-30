@@ -227,11 +227,11 @@ A repair uses the first row that applies to a line:
 |---|---|
 | Transaction | Settle all lines and append any required blocks in one transaction, so a repair is never half done. |
 | Interruption | Skipping equal settlements makes the command safe to repeat. |
-| Completion | Remove the file only after every line is in the ledger. If it cannot be removed, the command says so and can be repeated. |
+| Completion | Remove the file only after every line is settled or skipped and the ledger is written. If it cannot be removed, the command says so and can be repeated. |
 | Order | An earlier line counts as settled when a later one is checked. |
 | Open calls without a line | Show them before the human types `yes`, because the next run settles them at their reservations. |
 | File type | Read only a regular file, never a link. |
-| Damaged line | Show how it starts. A line with a valid checksum but values that `budget` never saves, such as a negative cost, counts as damaged. |
+| Damaged line | Show how it starts and its SHA-256, so a change anywhere in it while the human reads is noticed. A line with a valid checksum but values that `budget` never saves, such as a negative cost, counts as damaged. |
 | Handled lines | The settlement or correction stores the file, line number, and SHA-256 of the line's raw bytes without its newline in their own fields, never in the reason. A later run skips a line only when all three match and no call was reserved after that entry. The file prevents new reservations, so a later one means the entry handled a line of an earlier file. |
 | Replaced or restored ledger | Use [create or restore](#create-or-restore) instead, which archives the file and counts its costs in opening spend. |
 
@@ -247,4 +247,4 @@ A repair uses the first row that applies to a line:
 | Other call | If the ledger does not have the call of an intact line, the human may name another call. `admin` warns that no entry will hold the line's cost and says how to enter it. |
 | Above the reservation | Before settling an open call, warn that the limits keep counting the amount even if it is corrected later. |
 | Call not saved | If the cost could not be saved, the file may have no line for it, a damaged one, or an intact one. A repair handles an intact line. Otherwise the human uses the call ID and cost from the error that ended the run. |
-| Opening spend entered after the call | Lowering the call warns that this opening spend can now be too low, because it left out what the call counted for then. In the call's month, enter opening spend again. Later, enter what that month lacks as an other cost. |
+| Opening spend entered after the call | Lowering the call, with `settle` or `correct`, warns that this opening spend can now be too low, because it left out what the call counted for then. In the call's month, enter opening spend again. Later, enter what that month lacks as an other cost. |

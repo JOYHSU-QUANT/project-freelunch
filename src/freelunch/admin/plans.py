@@ -426,8 +426,8 @@ def _opening_spend_warning(
     ):
         return []
     return [
-        "WARNING: this call counted for more when opening spend was entered, so that can now be"
-        f" too low by up to {usd(lowered_by)}; {_how_to_add_missing(month, today)}"
+        "WARNING: opening spend was entered after this call and may have left out more for it, so"
+        f" this can leave up to {usd(lowered_by)} uncounted; {_how_to_add_missing(month, today)}"
     ]
 
 

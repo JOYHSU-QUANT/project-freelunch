@@ -240,7 +240,7 @@ def _repair(
             remove(file)
         except OSError as error:
             raise RefusedError(
-                f"every line is in the ledger, but {file} could not be removed"
+                f"every line is handled, but {file} could not be removed"
                 f" ({error.strerror}); run repair again"
             ) from error
     return f"Repaired. New settlements: {len(plan.to_settle)}. {file} is removed."

@@ -356,12 +356,12 @@ def test_a_cost_that_cannot_be_saved_ends_the_process_and_shows_the_call(
         clock.advance(seconds=-1)
         unrecorded_path(path).mkdir()  # Nothing can be appended to a folder.
 
-    gateway = Gateway(path, clock, ActingModel(fail, [_reply(USD)]))
+    gateway = Gateway(path, clock, ActingModel(fail, [_reply(Decimal("12.0002"))]))
     with pytest.raises(SystemExit) as raised:
         gateway.call(REQUEST)
     assert isinstance(raised.value, UnsavedCostError)
     call_id = entries(path, clock)[-1].call_id
-    assert f"call {call_id}, reserved at 2026-12-24T03:15:01.123456Z, cost 0.000200 USD" in str(
+    assert f"call {call_id}, reserved at 2026-12-24T03:15:01.123456Z, cost 12.000200 USD" in str(
         raised.value.code
     )
     unrecorded_path(path).rmdir()

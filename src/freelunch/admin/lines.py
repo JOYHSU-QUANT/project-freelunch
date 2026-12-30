@@ -24,7 +24,7 @@ class CheckedLine:
     def __str__(self) -> str:
         cost = self.saved.cost
         content = (
-            f"starts with {self.saved.text[:200]!r}"
+            f"starts with {self.saved.text[:200]!r}, SHA-256 {self.saved.line.sha256}"
             if cost is None
             else f"call {cost.call_id!r}, reserved at {cost.reserved_at!r}, cost"
             f" {usd(cost.micro_usd)}" + (f", because {cost.reason!r}" if cost.reason else "")

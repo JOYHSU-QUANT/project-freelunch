@@ -30,7 +30,7 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Amounts | Humans type USD as ASCII decimal text that fully matches `[0-9]+(\.[0-9]{1,6})?`, e.g. `--month-total-usd 12.34`, up to and including US$1,000,000. `admin` converts it exactly to micro-USD through `Decimal` and never rounds it. |
 | Corrections | Humans type the corrected amount, never a signed difference. `admin` subtracts the original entry plus all its earlier corrections. |
 | Choosing an entry | Without an entry number, refund and correct list every entry they accept with its number and current amount. Without a call ID, settle lists the open calls. |
-| Show first | A command run without its amounts or other inputs shows what it would use, including the UTC date, and exits without writing. A repair has no inputs, so it always shows everything and then asks. |
+| Show first | A command run without its amounts or other inputs shows what it would use, including the UTC date, and exits without writing. A repair has no inputs and always needs a terminal. It shows every line, then asks, or exits if a line needs a human. |
 | Confirmation | Except for stop, `admin` shows the entry and the UTC date, and for opening spend each amount before and after it was raised, then writes only if the human types exactly `yes`. |
 | No confirmation | Any other answer, an interrupt, or the end of input writes nothing and exits with an error. |
 | Shown controls | Except for a stop with its reason, `admin` also shows, for an existing ledger, every stop since the last resume and every block since the last lift, with each overrun's call and amounts, because one resume or lift ends them all. |

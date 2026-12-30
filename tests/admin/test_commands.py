@@ -12,7 +12,7 @@ from freelunch.admin import commands
 from freelunch.admin.commands import main
 from freelunch.ledger import Kind, open_ledger
 from freelunch.state import run_lock
-from tests.admin.conftest import Human
+from tests.admin.conftest import Human, refused
 from tests.conftest import START, ControlledClock
 from tests.ledger.conftest import crash_during_a_write, create_main, entries
 from tests.worker import CRASH, exit_code, start_worker
@@ -549,6 +549,15 @@ def test_a_monthly_amount_below_the_daily_one_is_raised_to_it_and_shown(
     assert "for the day: 0.400000 (total 0.400000)" in output
 
 
+def test_the_real_command_asks_at_the_terminal_and_changes_real_files() -> None:
+    assert main.__kwdefaults__ == {
+        "interactive": commands.on_terminal,
+        "ask": input,
+        "rename": os.rename,
+        "remove": os.remove,
+    }
+
+
 def test_opening_spend_lists_open_calls_to_settle_first(
     path: Path, human: Human, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -564,9 +573,17 @@ def test_opening_spend_lists_open_calls_to_settle_first(
     assert warning in output
     assert "Open call 'a'" in output
     assert "Open call 'b'" not in output
+    assert refused(human, *ZERO_SPENDING[:2])
+    assert warning in capsys.readouterr().out  # It is also shown before any total is given.
     human.clock.set("2027-01-01T00:00:00Z")  # Now the call counts in an earlier month.
     assert human.run(*ZERO_SPENDING) == 0
     assert warning not in capsys.readouterr().out
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        writer.reserve("c", 100)
+    for later in ("2027-02-01T00:00:00Z", "2028-01-01T00:00:00Z"):
+        human.clock.set(later)
+        assert human.run(*ZERO_SPENDING) == 0
+        assert warning not in capsys.readouterr().out
 
 
 def test_opening_spend_is_refused_while_not_stopped(
