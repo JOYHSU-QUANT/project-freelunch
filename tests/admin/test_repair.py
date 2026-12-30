@@ -4,11 +4,13 @@ import hashlib
 import os
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
 from freelunch.admin import commands
+from freelunch.budget import Gateway, SettlementFailed
 from freelunch.ledger import (
     Entry,
     Kind,
@@ -17,10 +19,12 @@ from freelunch.ledger import (
     save_unrecorded_cost,
     unrecorded_path,
 )
-from freelunch.state import run_lock
+from freelunch.llm import Reply
+from freelunch.state import LockHeldError, run_lock
 from tests.admin.conftest import Human, refused
-from tests.conftest import START
-from tests.ledger.conftest import crash_during_a_write, dangling_link, entries
+from tests.budget.conftest import REQUEST, ActingModel, open_for_calls
+from tests.conftest import START, TickingClock
+from tests.ledger.conftest import crash_during_a_write, dangling_link, entries, raw
 from tests.worker import CRASH, exit_code, start_worker
 
 FILE = "main.db.unrecorded"
@@ -86,10 +90,10 @@ def test_a_repair_settles_every_line_in_its_month_and_removes_the_file(
         assert ledger.months(7) == {"2026-12": 12}
     output = capsys.readouterr().out
     assert (
-        f"Line 1: call 'a', reserved at {START}, cost 0.000012, because 'no usable cost: None':"
+        f"Line 1: call 'a', reserved at '{START}', cost 0.000012, because 'no usable cost: None':"
         " to be settled, because the call is open" in output
     )
-    assert f"Line 2: call 'b', reserved at {START}, cost 0.000000: to be settled" in output
+    assert f"Line 2: call 'b', reserved at '{START}', cost 0.000000: to be settled" in output
     assert "New settlements: 2. Then the file is removed." in output
 
 
@@ -127,8 +131,12 @@ def test_every_line_that_needs_a_human_is_listed_and_nothing_is_written(
     _save(calls, "a", 13)
     _save(calls, "b", 2**63)
     _save(calls, "z", 1)
+    save_unrecorded_cost(calls, UnrecordedCost("c", 1, "\x1b[2J"))
     assert refused(human, *REPAIR)
     [output, error] = capsys.readouterr()
+    assert "reserved at '\\x1b[2J'" in output  # It cannot clear the screen.
+    assert "WARNING" not in output  # A line may still settle the open calls.
+    assert "the file is removed" not in output
     lines = [line for line in output.splitlines() if line.startswith("Line ")]
     assert [line.rsplit("because ")[-1] for line in lines] == [
         "the call is open",
@@ -136,10 +144,11 @@ def test_every_line_that_needs_a_human_is_listed_and_nothing_is_written(
         "the call is settled at another cost",
         "the cost is too large to store",
         "the ledger does not have this call",
+        "the ledger has another time for this call",
     ]
     assert repr(b"\x00" * 200) in lines[1]
     assert repr(b"\x00" * 201) not in lines[1]
-    assert "settle with --line for each of these lines: 2, 3, 4, 5" in error
+    assert "settle with --line for each of these lines: 2, 3, 4, 5, 6" in error
 
 
 def test_the_largest_cost_the_ledger_can_store_is_settled(calls: Path, human: Human) -> None:
@@ -236,12 +245,14 @@ def test_a_file_that_cannot_be_removed_is_reported_and_the_repair_can_be_repeate
 ) -> None:
     def fail(path: Path) -> None:
         assert len(_new(calls, human)) == 1  # It is removed only after the settlement.
+        with pytest.raises(LockHeldError), run_lock(calls):
+            pass
         raise PermissionError(13, "in use")
 
     _save(calls, "a", 12)
     assert human.run(*REPAIR, remove=fail) == 1
     error = capsys.readouterr().err
-    assert "every cost is in the ledger, but" in error
+    assert "every line is in the ledger, but" in error
     assert "(in use); run repair again" in error
     assert human.run(*REPAIR) == 0
     assert _new(calls, human) == [(Kind.SETTLEMENT, "a", 12)]
@@ -253,6 +264,28 @@ def test_a_repair_rolls_back_an_interrupted_write_first(calls: Path, human: Huma
     assert exit_code(start_worker(crash_during_a_write, str(calls.resolve()), START)) == CRASH
     assert human.run(*REPAIR) == 0
     assert _new(calls, human) == [(Kind.SETTLEMENT, "a", 12)]
+
+
+def test_all_lines_are_settled_in_one_transaction(calls: Path) -> None:
+    human = Human(TickingClock())
+    _save(calls, "a", 12)
+    _save(calls, "b", 5)
+    assert human.run(*REPAIR) == 0
+    [first, second] = entries(calls, human.clock)[6:]
+    assert first.written_at == second.written_at
+
+
+def test_a_cost_that_the_gateway_could_not_settle_is_repaired(path: Path, human: Human) -> None:
+    open_for_calls(path, human.clock)
+    with raw(path) as other:
+        reply = Reply("hello", "fake/small", 3, 4, Decimal("0.002"))
+        model = ActingModel(lambda: other.execute("BEGIN IMMEDIATE"), [reply])
+        outcome = Gateway(path, human.clock, model, busy_seconds=0).call(REQUEST)
+    assert isinstance(outcome, SettlementFailed)
+    assert human.run(*REPAIR) == 0
+    [settlement, block] = entries(path, human.clock)[-2:]
+    assert (settlement.call_id, settlement.amount_micro_usd) == (outcome.call.call_id, 2000)
+    assert block.kind is Kind.BLOCK
 
 
 # Lines that need a human
@@ -377,12 +410,43 @@ def test_a_line_or_call_that_does_not_fit_is_refused(
     assert error in capsys.readouterr().err
 
 
-def test_a_line_for_a_call_the_ledger_lacks_can_be_handled_for_another_one(
-    calls: Path, human: Human
+@pytest.mark.parametrize(
+    ("now", "remedy"),
+    [
+        (START, "stop, then run opening-spend again"),
+        ("2027-01-01T00:00:00Z", "compare '2026-12' with the provider's total"),
+    ],
+)
+def test_handling_a_line_for_a_call_the_ledger_lacks_warns_that_its_cost_is_not_recorded(
+    calls: Path, human: Human, capsys: pytest.CaptureFixture[str], now: str, remedy: str
 ) -> None:
     _save(calls, "z", 1)
+    human.clock.set(now)
     assert human.run(*_settle("a", "0.00001", "--line", "1")) == 0
+    shown = "no entry will hold the 0.000001 of the line. After the repair, " + remedy
+    assert shown in capsys.readouterr().out
     assert human.run(*REPAIR) == 0
+
+
+def test_a_line_with_another_time_is_settled_by_hand(
+    calls: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    save_unrecorded_cost(calls, UnrecordedCost("a", 5, "2026-12-23T00:00:00.000000Z"))
+    assert human.run(*_settle("a", "0.000005", "--line", "1")) == 0
+    assert "WARNING" not in capsys.readouterr().out
+    assert human.run(*REPAIR) == 0
+
+
+def test_an_intact_line_is_shown_without_naming_its_call(
+    calls: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _save(calls, "z", 1)
+    assert refused(human, "settle", "main", "--line", "1")
+    [output, error] = capsys.readouterr()
+    assert "Line 1: call 'z'" in output
+    assert "WARNING" not in output
+    assert "Open call 'a'" in output
+    assert "needs --call and" in error
 
 
 def test_a_line_without_a_file_is_refused(
@@ -418,8 +482,12 @@ def test_a_cost_stated_above_the_reservation_shows_and_adds_a_block(
     assert human.run(*_settle("a", amount)) == 0
     kinds = [kind for kind, _, _ in _new(calls, human)]
     assert kinds == [Kind.SETTLEMENT, Kind.BLOCK][: 1 + blocks]
-    shown = "New block: call 'a' would cost 0.000101 with 0.000100 reserved"
-    assert (shown in capsys.readouterr().out) is blocks
+    output = capsys.readouterr().out
+    for shown in (
+        "New block: call 'a' would cost 0.000101 with 0.000100 reserved",
+        "WARNING: the limits will count this whole amount even if you correct it later",
+    ):
+        assert (shown in output) is blocks
 
 
 def test_a_settled_call_at_the_stated_cost_needs_no_correction(
@@ -510,7 +578,7 @@ def test_lowering_a_call_that_opening_spend_left_out_warns(
     ("now", "remedy"),
     [
         ("2026-12-31T23:59:59Z", "0.000090; stop, then run opening-spend again"),
-        ("2027-01-01T00:00:00Z", "0.000090; compare 2026-12 with the provider's total and enter"),
+        ("2027-01-01T00:00:00Z", "0.000090; compare '2026-12' with the provider's total and enter"),
     ],
 )
 def test_the_warning_says_how_to_fill_the_gap_in_the_month_of_the_call(

@@ -175,7 +175,7 @@ Refuse when money or permissions are uncertain.
 | Failed calls | `budget` returns the settled cost and the error, and the settlement stores why it does not use a reported cost. |
 | Settlement failure | `budget` returns the call ID, the amount, and the answer or error of the call. |
 | Interrupted settlement | It saves the unrecorded cost first, then lets the interrupt end the process. |
-| Unsaved cost | `budget` raises a `SystemExit`, which nothing may catch, with the call ID, reservation time, and amount. |
+| Unsaved cost | `budget` raises a `SystemExit`, which nothing may catch, with the call ID, reservation time, and amount in USD, as `admin settle` takes it. |
 | Run log | `agent` writes every rejection and settlement failure to it. |
 | Exceptions | Catch them only to handle them or raise a more specific one. |
 | Hidden errors | Never turn an error into a default, empty, or zero value. |

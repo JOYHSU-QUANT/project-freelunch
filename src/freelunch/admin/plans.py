@@ -108,6 +108,13 @@ def _plan_opening_spend(
         f"Already counted this month: {usd(counted.month_micro_usd)}",
         f"Already counted today: {usd(counted.day_micro_usd)}",
     ]
+    open_calls = ledger.open_calls()
+    if open_calls:
+        lines += [
+            "WARNING: these calls are open and count as their reservations. If you know what one"
+            " cost, use settle first, because opening spend is wrong once that changes:",
+            *map(_open_call_line, open_calls),
+        ]
     if not is_complete(options):
         return Plan(tuple(lines))
     month_missing = options.month_total_usd - counted.month_micro_usd
@@ -418,16 +425,17 @@ def _opening_spend_warning(
         for entry in entries[reservation.id :]
     ):
         return []
-    # Opening spend counts in the month it is written, so it cannot fill a gap in an earlier one.
-    remedy = (
-        "stop, then run opening-spend again with the provider's totals"
-        if month == today[:7]
-        else f"compare {month} with the provider's total and enter what is missing with other-cost"
-    )
     return [
         "WARNING: this call counted for more when opening spend was entered, so that can now be"
-        f" too low by up to {usd(lowered_by)}; {remedy}"
+        f" too low by up to {usd(lowered_by)}; {_how_to_add_missing(month, today)}"
     ]
+
+
+def _how_to_add_missing(month: str, today: str) -> str:
+    """Opening spend counts in the month it is written, so it cannot fill an earlier one."""
+    if month == today[:7]:
+        return "stop, then run opening-spend again with the provider's totals"
+    return f"compare {month!r} with the provider's total and enter what is missing with other-cost"
 
 
 def _open_call_line(call: OpenCall) -> str:
@@ -437,21 +445,14 @@ def _open_call_line(call: OpenCall) -> str:
     )
 
 
-def _line_for_a_human(path: Path, entries: list[Entry], options: argparse.Namespace) -> CheckedLine:
-    """The line that `--line` names, unless a repair needs no help with it."""
+def _line_for_a_human(path: Path, entries: list[Entry], number: int) -> CheckedLine:
+    """The line with this number, unless a repair needs no help with it."""
     checked = check_lines(read_unrecorded_costs(path), entries)
-    if options.line > len(checked):
-        raise RefusedError(f"{unrecorded_path(path)} has no line {options.line}")
-    line: CheckedLine = checked[options.line - 1]
+    if number > len(checked):
+        raise RefusedError(f"{unrecorded_path(path)} has no line {number}")
+    line = checked[number - 1]
     if line.action is not Action.ASK:
         raise RefusedError(f"a repair needs no help with this. {line}")
-    cost = line.saved.cost
-    if (
-        cost is not None
-        and options.call not in (None, cost.call_id)
-        and _find_call(entries, Kind.RESERVATION, cost.call_id)
-    ):
-        raise RefusedError(f"line {options.line} is for call {cost.call_id!r}")
     return line
 
 
@@ -460,9 +461,18 @@ def _plan_settle(path: Path, ledger: Ledger, today: str, options: argparse.Names
     entries = _entries(ledger)
     line = None
     if options.line is not None:
-        checked = _line_for_a_human(path, entries, options)
+        checked = _line_for_a_human(path, entries, options.line)
         line = checked.saved.line
         lines.append(str(checked))
+        cost = checked.saved.cost
+        if cost is not None and options.call not in (None, cost.call_id):
+            if _find_call(entries, Kind.RESERVATION, cost.call_id):
+                raise RefusedError(f"line {line.number} is for call {cost.call_id!r}")
+            lines.append(
+                f"WARNING: this settles another call, so no entry will hold the"
+                f" {usd(cost.micro_usd)} of the line. After the repair,"
+                f" {_how_to_add_missing(cost.reserved_at[:7], today)}"
+            )
     elif has_unrecorded_costs(path):
         lines.append(f"If {unrecorded_path(path)} has a line for the call, name it with --line")
     open_calls = {call.call_id: call for call in ledger.open_calls()}
@@ -479,6 +489,11 @@ def _plan_settle(path: Path, ledger: Ledger, today: str, options: argparse.Names
     if not is_complete(options):
         return Plan(tuple(lines))
     amount = options.amount_usd
+    if amount > open_call.reserved_micro_usd:
+        lines.append(
+            "WARNING: the limits will count this whole amount even if you correct it later, so"
+            " check it now"
+        )
     lines += [
         f"New settlement of call {options.call!r}: {usd(amount)}, because {options.reason!r}",
         *_month_lines({open_call.reserved_at[:7]: amount}),
@@ -495,7 +510,7 @@ def _plan_settle(path: Path, ledger: Ledger, today: str, options: argparse.Names
 
 @dataclass(frozen=True)
 class RepairPlan:
-    """What the human confirms, and the lines to settle. Any line to ask about prevents both."""
+    """What the human confirms and the lines to settle, or only the lines to ask about."""
 
     lines: tuple[str, ...]
     to_settle: tuple[tuple[UnrecordedLine, UnrecordedCost], ...]
@@ -517,6 +532,9 @@ def plan_repair(path: Path, ledger: Ledger, today: str) -> RepairPlan:
         f"Unrecorded costs: {file}, with {len(checked)} lines",
         *map(str, checked),
     ]
+    to_ask = [line.saved.line.number for line in checked if line.action is Action.ASK]
+    if to_ask:
+        return RepairPlan(tuple(lines), (), tuple(to_ask))
     for _, cost in to_settle:
         lines += _block_line(ledger, cost.call_id, cost.micro_usd)
     saved = {cost.call_id for _, cost in to_settle}
@@ -528,8 +546,7 @@ def plan_repair(path: Path, ledger: Ledger, today: str) -> RepairPlan:
             *not_saved,
         ]
     lines.append(f"New settlements: {len(to_settle)}. Then the file is removed.")
-    to_ask = [line.saved.line.number for line in checked if line.action is Action.ASK]
-    return RepairPlan(tuple(lines), tuple(to_settle), tuple(to_ask))
+    return RepairPlan(tuple(lines), tuple(to_settle), ())
 
 
 def is_complete(options: argparse.Namespace) -> bool:

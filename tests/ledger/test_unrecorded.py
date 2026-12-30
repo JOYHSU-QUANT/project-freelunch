@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -153,7 +154,14 @@ def test_a_line_with_values_the_ledger_cannot_store_is_damaged(
     assert line.cost is None
 
 
-@pytest.mark.parametrize("text", [b"{}", b"[]", b"not JSON"])
+def test_a_line_that_was_changed_is_damaged(tmp_path: Path) -> None:
+    changed = _line(TEXT).replace(b": 12,", b": 13,")
+    assert changed != _line(TEXT)
+    [line] = _read(tmp_path, changed)
+    assert line.cost is None
+
+
+@pytest.mark.parametrize("text", [b"{}", b"[]", b"not JSON", b"[" * 200_000])
 def test_a_line_with_a_valid_checksum_and_other_content_is_damaged(
     tmp_path: Path, text: bytes
 ) -> None:
@@ -162,6 +170,12 @@ def test_a_line_with_a_valid_checksum_and_other_content_is_damaged(
 
 
 def test_a_file_that_cannot_be_read_is_an_error(tmp_path: Path) -> None:
-    (tmp_path / "main.db.unrecorded").mkdir()
     with pytest.raises(UnreadableLedgerError, match="cannot read"):
+        read_unrecorded_costs(tmp_path / "main.db")
+
+
+@pytest.mark.parametrize("make", [Path.mkdir, dangling_link])
+def test_only_a_regular_file_is_read(tmp_path: Path, make: Callable[[Path], None]) -> None:
+    make(tmp_path / "main.db.unrecorded")
+    with pytest.raises(UnreadableLedgerError, match="it is not a regular file"):
         read_unrecorded_costs(tmp_path / "main.db")

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -81,6 +82,9 @@ def read_unrecorded_costs(ledger: Path) -> list[SavedLine]:
     """Every line of the file, in order."""
     path = unrecorded_path(ledger)
     try:
+        # A link could show the content of any other file.
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise UnreadableLedgerError(f"cannot read {path}: it is not a regular file")
         content = path.read_bytes()
     except OSError as error:
         raise UnreadableLedgerError(f"cannot read {path}: {error.strerror}") from error
@@ -110,7 +114,7 @@ def _cost(line: bytes) -> UnrecordedCost | None:
         ]
         texts = [call_id, reserved_at, *([] if reason is None else [reason])]
         blank = any(not value.encode().strip() for value in texts)
-    except (AttributeError, KeyError, TypeError, ValueError):
+    except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
         return None
     if blank or type(micro_usd) is not int or micro_usd < 0:
         return None

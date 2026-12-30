@@ -549,6 +549,23 @@ def test_a_monthly_amount_below_the_daily_one_is_raised_to_it_and_shown(
     assert "for the day: 0.400000 (total 0.400000)" in output
 
 
+def test_opening_spend_lists_open_calls_to_settle_first(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    warning = "WARNING: these calls are open and count as their reservations"
+    assert human.run(*ZERO_SPENDING) == 0
+    assert warning not in capsys.readouterr().out
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        writer.reserve("a", 100)
+        writer.reserve("b", 100)
+        writer.settle("b", 5)
+    assert human.run(*ZERO_SPENDING) == 0
+    output = capsys.readouterr().out
+    assert warning in output
+    assert "Open call 'a'" in output
+    assert "Open call 'b'" not in output
+
+
 def test_opening_spend_is_refused_while_not_stopped(
     ready: Path, human: Human, capsys: pytest.CaptureFixture[str]
 ) -> None:

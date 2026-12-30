@@ -26,7 +26,7 @@ class CheckedLine:
         content = (
             f"starts with {self.saved.text[:200]!r}"
             if cost is None
-            else f"call {cost.call_id!r}, reserved at {cost.reserved_at}, cost"
+            else f"call {cost.call_id!r}, reserved at {cost.reserved_at!r}, cost"
             f" {usd(cost.micro_usd)}" + (f", because {cost.reason!r}" if cost.reason else "")
         )
         return f"Line {self.saved.line.number}: {content}: {self.action}, because {self.why}"
@@ -34,13 +34,13 @@ class CheckedLine:
 
 def check_lines(saved_lines: list[SavedLine], entries: list[Entry]) -> list[CheckedLine]:
     """Decide what to do with every line, in order, as if the ones before it were settled."""
-    reserved = {entry.call_id: entry.id for entry in entries if entry.kind is Kind.RESERVATION}
+    reserved = {entry.call_id: entry for entry in entries if entry.kind is Kind.RESERVATION}
     settled = {
         entry.call_id: entry.amount_micro_usd for entry in entries if entry.kind is Kind.SETTLEMENT
     }
     # No call can be reserved while the file exists, so an entry before the latest reservation
     # handled a line of an earlier file, even if that line looked the same.
-    latest = max(reserved.values(), default=0)
+    latest = max((entry.id for entry in reserved.values()), default=0)
     handled = {
         (entry.line_file, entry.line_number, entry.line_sha256): entry.id
         for entry in entries[latest:]
@@ -57,6 +57,8 @@ def check_lines(saved_lines: list[SavedLine], entries: list[Entry]) -> list[Chec
             result = Action.ASK, "it is damaged"
         elif cost.call_id not in reserved:
             result = Action.ASK, "the ledger does not have this call"
+        elif cost.reserved_at != reserved[cost.call_id].written_at:
+            result = Action.ASK, "the ledger has another time for this call"
         elif cost.call_id in settled:
             result = Action.ASK, "the call is settled at another cost"
         elif cost.micro_usd > MAX_MICRO_USD:

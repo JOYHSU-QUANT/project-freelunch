@@ -7,14 +7,17 @@ import pytest
 from freelunch.budget import Answered, Gateway, Reason, Rejected
 from freelunch.ledger import (
     Kind,
+    Mark,
     OpenCall,
     UnrecordedCost,
+    create_ledger,
+    ledger_path,
     open_ledger,
     save_unrecorded_cost,
 )
 from freelunch.llm import FakeModel
-from tests.budget.conftest import REQUEST, RESERVED, crash_during_a_call
-from tests.conftest import START, ControlledClock
+from tests.budget.conftest import REQUEST, RESERVED, crash_during_a_call, open_for_calls
+from tests.conftest import START, ControlledClock, TickingClock
 from tests.ledger.conftest import entries
 from tests.worker import CRASH, exit_code, start_worker
 
@@ -92,10 +95,29 @@ def test_a_ledger_that_cannot_be_used_refuses_recovery(
     assert _rejection(gateway) is Reason.UNREADABLE_LEDGER
 
 
-def test_a_failed_write_refuses_the_run(path: Path, gateway: Gateway) -> None:
+def test_all_calls_are_settled_in_one_transaction(path: Path, calls: list[OpenCall]) -> None:
+    clock = TickingClock()
+    assert Gateway(path, clock, FakeModel()).recover() == calls
+    [first, second] = entries(path, clock)[-2:]
+    assert first.written_at == second.written_at
+
+
+def test_a_failed_write_settles_nothing_and_refuses_the_run(
+    path: Path, gateway: Gateway, calls: list[OpenCall]
+) -> None:
+    before = path.read_bytes()
     path.chmod(0o444)
     assert _rejection(gateway) is Reason.LEDGER_WRITE_FAILED
     path.chmod(0o644)
+    assert path.read_bytes() == before
+
+
+def test_a_ledger_with_the_wrong_mark_is_not_recovered(clock: ControlledClock) -> None:
+    live = ledger_path("live")
+    live.parent.mkdir()
+    create_ledger(live, clock, Mark.LIVE)
+    open_for_calls(live, clock)
+    assert _rejection(Gateway(live, clock, FakeModel())) is Reason.MARK_MISMATCH
 
 
 def test_a_call_that_a_crash_interrupted_is_recovered_and_the_next_one_works(
