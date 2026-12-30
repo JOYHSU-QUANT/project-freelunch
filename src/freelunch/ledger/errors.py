@@ -21,6 +21,10 @@ class MissingLedgerError(UnreadableLedgerError):
     """There is no file at the ledger's path."""
 
 
+class InterruptedWriteError(UnreadableLedgerError):
+    """A write was cut off, and opening the ledger for writing undoes it."""
+
+
 class MarkMismatchError(LedgerError):
     """A fake model needs a test ledger, and a real provider needs a live one."""
 

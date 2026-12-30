@@ -6,6 +6,8 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
+from freelunch.admin.archived import ArchivedCost, archived_spending
+from freelunch.admin.console import RefusedError
 from freelunch.admin.inputs import months_through, usd
 from freelunch.admin.lines import Action, CheckedLine, check_lines
 from freelunch.ledger import (
@@ -13,10 +15,10 @@ from freelunch.ledger import (
     Kind,
     Ledger,
     OpenCall,
+    Spending,
     UnrecordedCost,
     UnrecordedLine,
     Writer,
-    archived_files,
     check_cost_months,
     check_received_month,
     has_unrecorded_costs,
@@ -24,10 +26,6 @@ from freelunch.ledger import (
     split_evenly,
     unrecorded_path,
 )
-
-
-class RefusedError(Exception):
-    """The command wrote nothing, or not what it was asked to."""
 
 
 @dataclass(frozen=True)
@@ -39,6 +37,7 @@ class Plan:
 
     lines: tuple[str, ...]
     append: Callable[[Writer], int] | None = field(default=None, compare=False)
+    refusal: str | None = None  # Why there is no `append` although every input was given.
 
 
 @dataclass(frozen=True)
@@ -54,12 +53,18 @@ def describe(path: Path, ledger: Ledger, today: str) -> list[str]:
     return [
         f"Ledger: {path.resolve()} ({ledger.mark})",
         f"UTC date: {today}",
-        *_control_lines("Stop", ledger.active(Kind.STOP)),
-        *_control_lines("Block", ledger.active(Kind.BLOCK)),
+        *control_lines(ledger),
     ]
 
 
-def _control_lines(name: str, active: list[Entry]) -> list[str]:
+def control_lines(ledger: Ledger) -> list[str]:
+    return [
+        *_active_lines("Stop", ledger.active(Kind.STOP)),
+        *_active_lines("Block", ledger.active(Kind.BLOCK)),
+    ]
+
+
+def _active_lines(name: str, active: list[Entry]) -> list[str]:
     """All of them, because one resume or lift ends them all."""
     return [
         f"{name}: active since {entry.written_at}, because {entry.reason!r}{_overrun(entry)}"
@@ -98,25 +103,40 @@ def _plan_opening_spend(
             f"the unrecorded costs in {unrecorded_path(path)} must be repaired first,"
             " with the repair command"
         )
-    archived = archived_files(path)
-    if archived:
-        names = ", ".join(str(file) for file in archived)
-        raise RefusedError(f"the costs in archived files cannot be added yet: {names}")
+    archived = archived_spending(path, ledger, today, options.archived_line)
     counted = ledger.counted_for_opening_spend(today)
     lines = describe(path, ledger, today)
     lines += [
         f"Already counted this month: {usd(counted.month_micro_usd)}",
         f"Already counted today: {usd(counted.day_micro_usd)}",
     ]
-    open_calls = [call for call in ledger.open_calls() if call.reserved_at[:7] == today[:7]]
-    if open_calls:
+    open_calls = ledger.open_calls()
+    current = [call for call in open_calls if call.reserved_at[:7] == today[:7]]
+    if current:
         lines += [
             "WARNING: these calls are open and count as their reservations. If you know what one"
             " cost, use settle first, because opening spend is wrong once that changes:",
-            *map(_open_call_line, open_calls),
+            *map(open_call_line, current),
         ]
+    earlier = [call for call in open_calls if call not in current]
+    if earlier:
+        lines += [
+            "WARNING: these calls of earlier months are open, and the next run settles them at"
+            " their reservations. If you know what one cost, use settle now. Never enter one with"
+            " other-cost, which would count it twice:",
+            *map(open_call_line, earlier),
+        ]
+    lines += archived.lines
     if not is_complete(options):
         return Plan(tuple(lines))
+    if archived.unexplained:
+        return Plan(
+            tuple(lines),
+            refusal="nothing was written; state the UTC day and cost of the call in each of these"
+            " lines with --archived-line FILE:LINE:YYYY-MM-DD:USD, and if this ledger has the call,"
+            " correct it with settle and state 0 as the cost, so it does not count twice: "
+            + ", ".join(archived.unexplained),
+        )
     month_missing = options.month_total_usd - counted.month_micro_usd
     day_missing = options.day_total_usd - counted.day_micro_usd
     day = max(day_missing, 0)
@@ -124,8 +144,46 @@ def _plan_opening_spend(
     lines += [
         _amount_line("month", options.month_total_usd, month_missing, month),
         _amount_line("day", options.day_total_usd, day_missing, day),
+        *_archived_warnings(ledger, today, Spending(month, day), archived.missing),
     ]
     return Plan(tuple(lines), lambda writer: writer.opening_spend(month, day))
+
+
+def _archived_warnings(
+    ledger: Ledger, today: str, new: Spending, missing: tuple[ArchivedCost, ...]
+) -> list[str]:
+    """Only opening spend can count an archived cost of this month whose call the ledger lacks."""
+    entries = [entry for entry in ledger.entries() if entry.kind is Kind.OPENING_SPEND]
+    warnings = []
+    for period, start, amount, spent in (
+        (
+            "month",
+            today[:7],
+            new.month_micro_usd,
+            [(entry.written_at, entry.amount_micro_usd or 0) for entry in entries],
+        ),
+        (
+            "day",
+            today,
+            new.day_micro_usd,
+            [(entry.written_at, entry.daily_micro_usd or 0) for entry in entries],
+        ),
+    ):
+        costs = [cost for cost in missing if cost.reserved_at.startswith(start)]
+        earlier = [(time, spending) for time, spending in spent if time.startswith(start)]
+        # Opening spend cannot include a call reserved after it, so check from each one on, too.
+        for since in ["", *(time for time, _ in earlier)]:
+            least = sum(cost.micro_usd for cost in costs if cost.reserved_at > since)
+            total = amount + sum(spending for time, spending in earlier if time > since)
+            if total < least:
+                after = f" after {since}" if since else ""
+                warnings.append(
+                    f"WARNING: opening spend for the {period}{after} would be {usd(total)} in all,"
+                    f" below the {usd(least)} of archived costs{after} that this ledger lacks, so"
+                    " it may leave some out"
+                )
+                break
+    return warnings
 
 
 def _amount_line(period: str, total: int, missing: int, recorded: int) -> str:
@@ -145,7 +203,7 @@ def _money_lines(
     return [
         f"New {name}: {usd(options.amount_usd)}, because {options.reason!r}",
         _conversion_line(options, original),
-        *_month_lines(months or {}),
+        *month_lines(months or {}),
     ]
 
 
@@ -164,7 +222,7 @@ def _months(options: argparse.Namespace) -> list[str]:
     return months
 
 
-def _month_lines(months: dict[str, int]) -> list[str]:
+def month_lines(months: dict[str, int]) -> list[str]:
     return [f"  {month}: {usd(amount)}" for month, amount in months.items()]
 
 
@@ -230,7 +288,7 @@ def _entries(ledger: Ledger) -> list[Entry]:
     return entries
 
 
-def _totals(entries: list[Entry]) -> dict[int, int]:
+def totals(entries: list[Entry]) -> dict[int, int]:
     """What each entry with an amount counts for with its corrections, by its ID."""
     totals: dict[int, int] = {}
     for entry in entries:
@@ -241,7 +299,7 @@ def _totals(entries: list[Entry]) -> dict[int, int]:
     return totals
 
 
-def _entry_line(entry: Entry, total: int) -> str:
+def entry_line(entry: Entry, total: int) -> str:
     details = {
         "of entry": entry.original_id,
         "for call": entry.call_id and repr(entry.call_id),
@@ -288,8 +346,8 @@ def _refund_warnings(original: dict[str, int], refunds: list[dict[str, int]]) ->
 
 
 def _choices(entries: list[Entry], kinds: tuple[Kind, ...]) -> list[str]:
-    totals = _totals(entries)
-    choices = [_entry_line(entry, totals[entry.id]) for entry in entries if entry.kind in kinds]
+    counted = totals(entries)
+    choices = [entry_line(entry, counted[entry.id]) for entry in entries if entry.kind in kinds]
     return ["Entries to choose from:", *choices] if choices else ["No entries to choose from"]
 
 
@@ -300,11 +358,11 @@ def _plan_refund(path: Path, ledger: Ledger, today: str, options: argparse.Names
         return Plan((*lines, *_choices(entries, REFUNDABLE)))
     original = _original(entries, options.original, REFUNDABLE, "refunded")
     counted = ledger.counted_months(original.id)
-    lines += [_entry_line(original, sum(counted.values())), *_month_lines(counted)]
+    lines += [entry_line(original, sum(counted.values())), *month_lines(counted)]
     earlier = []
     for refund in _refunds(entries, original.id):
         earlier.append(ledger.counted_months(refund.id))
-        lines.append(f"Earlier refund: {_entry_line(refund, sum(earlier[-1].values()))}")
+        lines.append(f"Earlier refund: {entry_line(refund, sum(earlier[-1].values()))}")
     if not is_complete(options):
         return Plan(tuple(lines))
     months = _refunded_months(counted, options)
@@ -363,7 +421,7 @@ def _correction(
     """Add the correction of `original` to the lines. Only one that names a line may be zero."""
     counted = ledger.counted_months(original.id)
     total = sum(counted.values())
-    lines += [_entry_line(original, total), *_month_lines(counted)]
+    lines += [entry_line(original, total), *month_lines(counted)]
     if not is_complete(options):
         return Plan(tuple(lines))
     amount = options.amount_usd
@@ -386,7 +444,7 @@ def _correction(
         f"New correction of entry {original.id}: {usd(difference)}, which makes it {usd(amount)},"
         f" because {options.reason!r}",
         _conversion_line(options, original),
-        *_month_lines(changes),
+        *month_lines(changes),
         *_refund_warnings(refunded, refunds),
         *_block_line(ledger, original.call_id, amount),
         *_opening_spend_warning(entries, original.call_id, -difference, today),
@@ -438,11 +496,16 @@ def _how_to_add_missing(month: str, today: str) -> str:
     return f"compare {month!r} with the provider's total and enter what is missing with other-cost"
 
 
-def _open_call_line(call: OpenCall) -> str:
+def open_call_line(call: OpenCall) -> str:
     return (
         f"Open call {call.call_id!r}, reserved at {call.reserved_at}:"
         f" {usd(call.reserved_micro_usd)} reserved"
     )
+
+
+ARCHIVE_THE_FILE = (
+    "run backup, then restore from that backup, which archives the file for opening-spend to show"
+)
 
 
 def _line_for_a_human(path: Path, entries: list[Entry], number: int) -> CheckedLine:
@@ -451,6 +514,8 @@ def _line_for_a_human(path: Path, entries: list[Entry], number: int) -> CheckedL
     if number > len(checked):
         raise RefusedError(f"{unrecorded_path(path)} has no line {number}")
     line = checked[number - 1]
+    if line.action is Action.ARCHIVE:
+        raise RefusedError(f"{ARCHIVE_THE_FILE}. {line}")
     if line.action is not Action.ASK:
         raise RefusedError(f"a repair needs no help with this. {line}")
     return line
@@ -466,26 +531,28 @@ def _plan_settle(path: Path, ledger: Ledger, today: str, options: argparse.Names
         lines.append(str(checked))
         cost = checked.saved.cost
         if cost is not None and options.call not in (None, cost.call_id):
-            if _find_call(entries, Kind.RESERVATION, cost.call_id):
-                raise RefusedError(f"line {line.number} is for call {cost.call_id!r}")
-            lines.append(
-                f"WARNING: this settles another call, so no entry will hold the"
-                f" {usd(cost.micro_usd)} of the line. After the repair,"
-                f" {_how_to_add_missing(cost.reserved_at[:7], today)}"
-            )
+            raise RefusedError(f"line {line.number} is for call {cost.call_id!r}")
     elif has_unrecorded_costs(path):
         lines.append(f"If {unrecorded_path(path)} has a line for the call, name it with --line")
     open_calls = {call.call_id: call for call in ledger.open_calls()}
     if options.call is None:
-        shown = [_open_call_line(call) for call in open_calls.values()]
+        shown = [open_call_line(call) for call in open_calls.values()]
         return Plan((*lines, *(shown or ["No call is open"])))
     settlement = _find_call(entries, Kind.SETTLEMENT, options.call)
     if settlement is not None:
         return _correction(lines, ledger, today, entries, settlement, options, line)
     open_call = open_calls.get(options.call)
     if open_call is None:
-        raise RefusedError(f"the ledger has no call {options.call!r}")
-    lines.append(_open_call_line(open_call))
+        raise RefusedError(
+            f"the ledger has no call {options.call!r}; "
+            + (
+                f"if no call fits the line, {ARCHIVE_THE_FILE}"
+                if line
+                else "if a restore left it out, include its cost in opening-spend for this month,"
+                " or enter it with other-cost for an earlier one"
+            )
+        )
+    lines.append(open_call_line(open_call))
     if not is_complete(options):
         return Plan(tuple(lines))
     amount = options.amount_usd
@@ -496,7 +563,7 @@ def _plan_settle(path: Path, ledger: Ledger, today: str, options: argparse.Names
         )
     lines += [
         f"New settlement of call {options.call!r}: {usd(amount)}, because {options.reason!r}",
-        *_month_lines({open_call.reserved_at[:7]: amount}),
+        *month_lines({open_call.reserved_at[:7]: amount}),
         *_block_line(ledger, options.call, amount),
         *_opening_spend_warning(
             entries, options.call, open_call.reserved_micro_usd - amount, today
@@ -510,11 +577,11 @@ def _plan_settle(path: Path, ledger: Ledger, today: str, options: argparse.Names
 
 @dataclass(frozen=True)
 class RepairPlan:
-    """What the human confirms and the lines to settle, or only the lines to ask about."""
+    """What the human confirms and the lines to settle, or why it cannot settle them."""
 
     lines: tuple[str, ...]
     to_settle: tuple[tuple[UnrecordedLine, UnrecordedCost], ...]
-    to_ask: tuple[int, ...]
+    refusal: str | None
 
 
 def plan_repair(path: Path, ledger: Ledger, today: str) -> RepairPlan:
@@ -532,13 +599,18 @@ def plan_repair(path: Path, ledger: Ledger, today: str) -> RepairPlan:
         f"Unrecorded costs: {file}, with {len(checked)} lines",
         *map(str, checked),
     ]
-    to_ask = [line.saved.line.number for line in checked if line.action is Action.ASK]
-    if to_ask:
-        return RepairPlan(tuple(lines), (), tuple(to_ask))
+    for action, remedy in (
+        (Action.ARCHIVE, f"{ARCHIVE_THE_FILE}, because the ledger lacks the calls of these lines"),
+        (Action.ASK, "first use settle with --line for each of these lines"),
+    ):
+        numbers = [str(line.saved.line.number) for line in checked if line.action is action]
+        if numbers:
+            refusal = f"nothing was written; {remedy}: {', '.join(numbers)}"
+            return RepairPlan(tuple(lines), (), refusal)
     for _, cost in to_settle:
         lines += _block_line(ledger, cost.call_id, cost.micro_usd)
     saved = {cost.call_id for _, cost in to_settle}
-    not_saved = [_open_call_line(call) for call in ledger.open_calls() if call.call_id not in saved]
+    not_saved = [open_call_line(call) for call in ledger.open_calls() if call.call_id not in saved]
     if not_saved:
         lines += [
             "WARNING: no line settles these calls, so the next run settles them at their"
@@ -546,7 +618,7 @@ def plan_repair(path: Path, ledger: Ledger, today: str) -> RepairPlan:
             *not_saved,
         ]
     lines.append(f"New settlements: {len(to_settle)}. Then the file is removed.")
-    return RepairPlan(tuple(lines), tuple(to_settle), ())
+    return RepairPlan(tuple(lines), tuple(to_settle), None)
 
 
 def is_complete(options: argparse.Namespace) -> bool:

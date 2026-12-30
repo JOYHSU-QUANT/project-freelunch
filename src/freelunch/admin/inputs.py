@@ -2,6 +2,8 @@
 
 import argparse
 import re
+from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 
 AMOUNT = re.compile(r"[0-9]+(\.[0-9]{1,6})?")
@@ -54,6 +56,30 @@ def written_text(text: str) -> str:
     return text.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
+@dataclass(frozen=True)
+class ArchivedLine:
+    """What a human knows about a damaged line of an archived unrecorded-cost file."""
+
+    file: str
+    number: int
+    day: str
+    micro_usd: int
+
+
+def archived_line(text: str) -> ArchivedLine:
+    parts = text.split(":")
+    if len(parts) != 4:
+        raise argparse.ArgumentTypeError(f"{text!r} is not FILE:LINE:YYYY-MM-DD:USD")
+    [file, line, day, amount] = parts
+    try:
+        valid = date.fromisoformat(day).isoformat() == day
+    except ValueError:
+        valid = False
+    if not valid:
+        raise argparse.ArgumentTypeError(f"{day!r} is not a UTC day, e.g. 2026-12-24")
+    return ArchivedLine(file, number(line), day, micro_usd(amount))
+
+
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(
         prog="python -m freelunch.admin",
@@ -71,6 +97,17 @@ def parser() -> argparse.ArgumentParser:
     add("create", "Create a ledger, which starts stopped and blocked.").add_argument(
         "--mark", choices=["test"], help="what the ledger is for, which can never change"
     )
+    add("backup", "Save a copy of the ledger beside it, even during a run. It has no options.")
+    replace = add("replace", "Archive the ledger and install a new, empty one.")
+    restore = add("restore", "Archive the ledger and install a copy of a backup or archived one.")
+    restore.add_argument(
+        "--source", help="the file name of the copy in the data folder, listed without this option"
+    )
+    for command in (replace, restore):
+        command.add_argument("--reason", type=written_text, help="why, for the record")
+        command.add_argument(
+            "--mark", choices=["test"], help="the old ledger's mark, if it cannot be read"
+        )
     spending = add(
         "opening-spend",
         "Record this month's spending that the ledger lacks. A test ledger has no provider, so"
@@ -81,6 +118,14 @@ def parser() -> argparse.ArgumentParser:
     )
     spending.add_argument(
         "--day-total-usd", type=micro_usd, help="the provider's total for this UTC day"
+    )
+    spending.add_argument(
+        "--archived-line",
+        action="append",
+        default=[],
+        type=archived_line,
+        metavar="FILE:LINE:YYYY-MM-DD:USD",
+        help="the UTC day and cost of the call in a damaged archived line; repeat it for each",
     )
     for name, text in {
         "stop": "Prevent new runs and model calls, at once and without a confirmation.",

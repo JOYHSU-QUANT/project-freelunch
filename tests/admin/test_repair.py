@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from freelunch.admin import commands
+from freelunch.admin.console import admin_lock
 from freelunch.budget import Gateway, SettlementFailed
 from freelunch.ledger import (
     Entry,
@@ -144,7 +145,6 @@ def test_every_line_that_needs_a_human_is_listed_and_nothing_is_written(
     _damage(calls, b"\x00" * 300)
     _save(calls, "a", 13)
     _save(calls, "b", 2**63)
-    _save(calls, "z", 1)
     save_unrecorded_cost(calls, UnrecordedCost("c", 1, "\x1b[2J"))
     assert refused(human, *REPAIR)
     [output, error] = capsys.readouterr()
@@ -157,12 +157,11 @@ def test_every_line_that_needs_a_human_is_listed_and_nothing_is_written(
         "it is damaged",
         "the call is settled at another cost",
         "the cost is too large to store",
-        "the ledger does not have this call",
         "the ledger has another time for this call",
     ]
     assert repr(b"\x00" * 200) in lines[1]
     assert repr(b"\x00" * 201) not in lines[1]
-    assert "settle with --line for each of these lines: 2, 3, 4, 5, 6" in error
+    assert "settle with --line for each of these lines: 2, 3, 4, 5" in error
 
 
 def test_the_largest_cost_the_ledger_can_store_is_settled(calls: Path, human: Human) -> None:
@@ -224,7 +223,7 @@ def test_a_repair_needs_a_terminal(calls: Path, human: Human) -> None:
     assert _new(calls, human) == []
 
 
-@pytest.mark.parametrize("lock", [run_lock, commands._admin_lock])
+@pytest.mark.parametrize("lock", [run_lock, admin_lock])
 def test_a_repair_needs_both_locks(
     calls: Path, human: Human, lock: Callable[[Path], AbstractContextManager[None]]
 ) -> None:
@@ -259,7 +258,7 @@ def test_a_file_that_cannot_be_removed_is_reported_and_the_repair_can_be_repeate
 ) -> None:
     def fail(path: Path) -> None:
         assert len(_new(calls, human)) == 1  # It is removed only after the settlement.
-        for lock in (run_lock, commands._admin_lock):
+        for lock in (run_lock, admin_lock):
             with pytest.raises(LockHeldError), lock(calls):
                 pass
         raise PermissionError(13, "in use")
@@ -421,8 +420,11 @@ def test_a_cost_too_large_to_store_is_settled_by_hand(calls: Path, human: Human)
     [
         (_settle("b", "0.00001", "--line", "1"), "a repair needs no help with this. Line 1: call"),
         (_settle("b", "0.00001", "--line", "2"), "line 2 is for call 'a'"),
-        (_settle("b", "0.00001", "--line", "4"), "has no line 4"),
-        (_settle("z", "0.00001", "--line", "3"), "the ledger has no call 'z'"),
+        (_settle("b", "0.00001", "--line", "6"), "has no line 6"),
+        (_settle("a", "0.00001", "--line", "3"), "run backup, then restore from that backup"),
+        (_settle("z", "0.00001", "--line", "3"), "run backup, then restore from that backup"),
+        (_settle("z", "0.00001", "--line", "5"), "if no call fits the line, run backup, then"),
+        (_settle("z", "0.00001"), "the ledger has no call 'z'; if a restore left it out"),
     ],
 )
 def test_a_line_or_call_that_does_not_fit_is_refused(
@@ -434,27 +436,28 @@ def test_a_line_or_call_that_does_not_fit_is_refused(
 ) -> None:
     _save(calls, "a", 12)
     _save(calls, "a", 13)
-    _save(calls, "z", 1)
+    _save(calls, "z\x1b[2J", 1)
+    _damage(calls)
+    _damage(calls)
     assert refused(human, *arguments)
-    assert error in capsys.readouterr().err
+    [output, message] = capsys.readouterr()
+    assert error in message
+    assert "\x1b" not in output + message  # A line cannot clear the screen.
 
 
-@pytest.mark.parametrize(
-    ("now", "remedy"),
-    [
-        (START, "stop, then run opening-spend again"),
-        ("2027-01-01T00:00:00Z", "compare '2026-12' with the provider's total"),
-    ],
-)
-def test_handling_a_line_for_a_call_the_ledger_lacks_warns_that_its_cost_is_not_recorded(
-    calls: Path, human: Human, capsys: pytest.CaptureFixture[str], now: str, remedy: str
+def test_a_line_whose_call_the_ledger_lacks_refuses_the_repair(
+    calls: Path, human: Human, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    _damage(calls)
+    _save(calls, "a", 12)
     _save(calls, "z", 1)
-    human.clock.set(now)
-    assert human.run(*_settle("a", "0.00001", "--line", "1")) == 0
-    shown = "no entry will hold the 0.000001 of the line. After the repair, " + remedy
-    assert shown in capsys.readouterr().out
-    assert human.run(*REPAIR) == 0
+    _save(calls, "y", 1)
+    assert refused(human, *REPAIR)
+    [output, error] = capsys.readouterr()
+    assert "Line 3: call 'z'" in output
+    assert "cannot be handled in this ledger, because the ledger does not have this" in output
+    assert "run backup, then restore from that backup" in error
+    assert "the calls of these lines: 3, 4\n" in error
 
 
 def test_a_line_with_another_time_is_settled_by_hand(
@@ -469,10 +472,10 @@ def test_a_line_with_another_time_is_settled_by_hand(
 def test_an_intact_line_is_shown_without_naming_its_call(
     calls: Path, human: Human, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _save(calls, "z", 1)
+    _save(calls, "a", 2**63)
     assert refused(human, "settle", "main", "--line", "1")
     [output, error] = capsys.readouterr()
-    assert "Line 1: call 'z'" in output
+    assert "Line 1: call 'a'" in output
     assert "WARNING" not in output
     assert "Open call 'a'" in output
     assert "needs --call and" in error

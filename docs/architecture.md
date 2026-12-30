@@ -25,19 +25,20 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Call types | `budget` owns the request and response types used by `agent`. |
 | Agent reads | `agent` reads the remaining allowance, stop, and block through `budget`. |
 | Agent restrictions | `agent` cannot write the ledger, change limits, lift controls, supply a time, or record income. |
-| Admin commands | `admin` creates, replaces, or restores the ledger, stops, resumes, blocks, lifts blocks, and settles unrecorded costs with any required block. |
+| Admin commands | `admin` creates, backs up, replaces, or restores the ledger, stops, resumes, blocks, lifts blocks, and settles unrecorded costs with any required block. |
 | Admin interface | A human runs `python -m freelunch.admin <command> <ledger name>` from the repo root and gives every input as an argument. Every command needs an explicit ledger name. |
 | Amounts | Humans type USD as ASCII decimal text that fully matches `[0-9]+(\.[0-9]{1,6})?`, e.g. `--month-total-usd 12.34`, up to and including US$1,000,000. `admin` converts it exactly to micro-USD through `Decimal` and never rounds it. |
 | Corrections | Humans type the corrected amount, never a signed difference. `admin` subtracts the original entry plus all its earlier corrections. |
 | Choosing an entry | Without an entry number, refund and correct list every entry they accept with its number and current amount. Without a call ID, settle lists the open calls. |
-| Show first | A command run without its amounts or other inputs shows what it would use, including the UTC date, and exits without writing. A repair has no inputs and always needs a terminal. It shows every line, then asks, or exits if a line needs a human. |
-| Confirmation | Except for stop, `admin` shows the entry and the UTC date, and for opening spend each amount before and after it was raised, then writes only if the human types exactly `yes`. |
+| Show first | A command run without its amounts or other inputs shows what it would use, including the UTC date, and exits without writing. A repair has no inputs and always needs a terminal. It shows every line, then asks, or exits if a line needs a human. A backup has no inputs and writes at once. |
+| Confirmation | Except for stop and backup, `admin` shows the entry and the UTC date, and for opening spend each amount before and after it was raised, then writes only if the human types exactly `yes`. |
 | No confirmation | Any other answer, an interrupt, or the end of input writes nothing and exits with an error. |
-| Shown controls | Except for a stop with its reason, `admin` also shows, for an existing ledger, every stop since the last resume and every block since the last lift, with each overrun's call and amounts, because one resume or lift ends them all. |
-| Unchanged state | After the confirmation, `admin` reads the state again under its locks and writes only if everything it showed, including the UTC date, is still the same. |
+| Shown controls | Except for a stop with its reason and a backup, `admin` also shows, for an existing ledger, every stop since the last resume and every block since the last lift, with each overrun's call and amounts, because one resume or lift ends them all. |
+| Unchanged state | After the confirmation, `admin` reads the state again under its locks and writes only if everything it showed, including the UTC date, is still the same. Create, replace, and restore hold their locks from the start instead, and check the date again. |
 | Exit status | It is 0 only if the command wrote what it was asked to, so a stop without a reason never looks like a success. |
 | Reason text | `admin` escapes what is not valid text, such as undecodable bytes on Linux, so it never prevents a stop. |
-| Terminal | Except for stop, `admin` refuses to write unless stdin and stdout are an interactive terminal, which guards against piped input by mistake. |
+| Shown text | `admin` escapes every character that is not printable, so text from a damaged file cannot hide or forge a line. |
+| Terminal | Except for stop and backup, `admin` refuses to write unless stdin and stdout are an interactive terminal, which guards against piped input by mistake. |
 | Terminal limit | A pseudo-terminal, or `NUL` on Windows, gets past the check, so [process isolation](#process-isolation) is the real boundary. |
 | Terminal in tests | Tests replace the check only through a parameter of the Python entry function, never through an environment variable, argument, or config value. |
 | Stop | Writes at once with its reason, without the run lock or a confirmation, because it is the emergency control. It takes the admin lock like every `admin` write and refuses at once while another `admin` command holds it. |
@@ -218,7 +219,7 @@ write that fails later, such as on a full disk, still gives `unreadable_ledger` 
 | Controls | Block while stopped, both controls surviving restart |
 | Test/live mark | Test ledger with a real provider, live ledger with the fake model |
 | Opening spend | Resume and lift refused before it, older opening spend in a restored backup |
-| Replacement | Unrecorded-cost file present, interrupted replacement |
+| Replacement | Unrecorded-cost file present, interrupted replacement, journal beside an unreadable ledger |
 
 ## Dependencies and checks
 
