@@ -5,8 +5,9 @@ Every record holds the progress after it, so both are saved together or not at a
 
 import contextlib
 import dataclasses
-import os
+import shutil
 import sqlite3
+import tempfile
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -21,6 +22,10 @@ BUSY_SECONDS = 5.0
 
 class StateError(Exception):
     """The file cannot be read or written, so the run must make no further model calls."""
+
+
+class _RefusedError(Exception):
+    """A reason of our own to refuse a file or value. `_errors` adds what it concerns."""
 
 
 class Event(StrEnum):
@@ -53,7 +58,14 @@ SCHEMA = (
     note TEXT CHECK (length(note) <= {KEPT_CHARACTERS}),
     input_tokens INTEGER,
     output_tokens INTEGER,
-    CONSTRAINT "a run begins with its start record" CHECK ((run = id) = (event = 'start'))
+    CONSTRAINT "a run begins with its start record" CHECK ((run = id) = (event = 'start')),
+    CONSTRAINT "a request and its outcome have a step"
+        CHECK (step IS NOT NULL OR event IN ('start', 'unknown', 'end')),
+    CONSTRAINT "a call that was made has an ID and a cost"
+        CHECK (call_id IS NOT NULL AND cost_micro_usd IS NOT NULL
+            OR event NOT IN ('answered', 'failed', 'settlement_failed')),
+    CONSTRAINT "a rejection and an end have a reason"
+        CHECK (reason IS NOT NULL OR event NOT IN ('rejected', 'end'))
 ) STRICT""",
     """CREATE TRIGGER records_no_update BEFORE UPDATE ON records BEGIN
     SELECT RAISE(ABORT, 'records cannot change');
@@ -104,9 +116,10 @@ def state_path(ledger: Path) -> Path:
 class RunLog:
     """Reads the earlier runs and appends the records of one new run. `open_run_log` makes one."""
 
-    def __init__(self, connection: sqlite3.Connection, clock: UtcClock) -> None:
+    def __init__(self, connection: sqlite3.Connection, clock: UtcClock, path: Path) -> None:
         self._connection = connection
         self._clock = clock
+        self._path = path
         records = self.records()
         self._last = records[-1] if records else None
         self._run: int | None = None
@@ -118,11 +131,11 @@ class RunLog:
 
     def records(self) -> list[Record]:
         """Every record of every run, oldest first."""
-        with _errors():
+        with _errors(f"cannot read {self._path}"):
             rows = self._connection.execute(_SELECT).fetchall()
         return [Record(id_, run, Event(event), *rest) for id_, run, event, *rest in rows]
 
-    def start(self, recovered: Iterable[tuple[str, int]] = ()) -> None:
+    def start(self, recovered: Iterable[tuple[str, int]]) -> None:
         """Begin the run, and record each earlier call whose outcome is unknown.
 
         `recovered` holds the ID and settled cost of each call that the ledger still had open. A
@@ -138,15 +151,16 @@ class RunLog:
             calls = [(None, None)]
         run = self._next_id
         start = Record(run, run, Event.START, utc_text(self._clock.now()), self.next_item)
-        self._append(
-            start,
-            *(
-                dataclasses.replace(
-                    start, id=id_, event=Event.UNKNOWN, call_id=call_id, cost_micro_usd=cost
-                )
-                for id_, (call_id, cost) in enumerate(calls, run + 1)
-            ),
-        )
+        with self._writing(Event.START):
+            self._append(
+                start,
+                *(
+                    dataclasses.replace(
+                        start, id=id_, event=Event.UNKNOWN, call_id=call_id, cost_micro_usd=cost
+                    )
+                    for id_, (call_id, cost) in enumerate(calls, run + 1)
+                ),
+            )
         self._run = run
 
     def add(
@@ -172,30 +186,34 @@ class RunLog:
         """
         if self._run is None:
             raise StateError("the run has no start record yet")
-        self._append(
-            Record(
-                self._next_id,
-                self._run,
-                event,
-                utc_text(self._clock.now()),
-                self.next_item if next_item is None else next_item,
-                step=step,
-                reason=_kept(reason),
-                detail=_kept(detail),
-                models=None if models is None else kept_text(", ".join(map(_checked, models))),
-                prompt_length=prompt_length,
-                max_output_tokens=max_output_tokens,
-                call_id=call_id,
-                cost_micro_usd=cost_micro_usd,
-                note=_kept(note),
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
+        with self._writing(event):
+            self._append(
+                Record(
+                    self._next_id,
+                    self._run,
+                    event,
+                    utc_text(self._clock.now()),
+                    self.next_item if next_item is None else next_item,
+                    step=step,
+                    reason=_kept(reason),
+                    detail=_kept(detail),
+                    models=None if models is None else kept_text(", ".join(map(_checked, models))),
+                    prompt_length=prompt_length,
+                    max_output_tokens=max_output_tokens,
+                    call_id=call_id,
+                    cost_micro_usd=cost_micro_usd,
+                    note=_kept(note),
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                )
             )
-        )
 
     @property
     def _next_id(self) -> int:
         return self._last.id + 1 if self._last else 1
+
+    def _writing(self, event: Event) -> contextlib.AbstractContextManager[None]:
+        return _errors(f"cannot write the {event} record to {self._path}")
 
     def _append(self, *records: Record) -> None:
         with _transaction(self._connection):
@@ -209,7 +227,7 @@ def _kept(text: str | None) -> str | None:
 
 def _checked(text: str) -> str:
     if not isinstance(text, str):  # Such as the model name of an odd reply.
-        raise StateError(f"a record cannot hold {type(text).__name__} as text")
+        raise _RefusedError(f"a record cannot hold {type(text).__name__} as text")
     return text
 
 
@@ -225,61 +243,79 @@ def open_run_log(
 
     It refuses a file that is damaged or has another schema.
     """
-    path = state_path(ledger)
-    journal = path.with_name(f"{path.name}-journal")
-    if not os.path.lexists(path) and os.path.lexists(journal):
-        # SQLite would delete it, though the file it belongs to may still need it.
-        raise StateError(f"{journal.resolve()} is left without its file; move it to that file")
-    try:
-        with _errors():
-            connection = sqlite3.connect(
-                path, timeout=busy_seconds, isolation_level=None, factory=connection_type
-            )
-    except StateError as error:
-        raise StateError(f"cannot open {path.resolve()}: {error}") from error
+    path = state_path(ledger).resolve()
+    with _errors(f"cannot use {path}"):
+        _check_interrupted_write(path)
+        connection = sqlite3.connect(
+            path, timeout=busy_seconds, isolation_level=None, factory=connection_type
+        )
     with contextlib.closing(connection):
-        try:
+        with _errors(f"cannot use {path}"):
             _prepare(connection)
-            log = RunLog(connection, clock)
-        except StateError as error:
-            raise StateError(f"cannot use {path.resolve()}: {error}") from error
-        yield log
+        yield RunLog(connection, clock, path)
+
+
+def _check_interrupted_write(path: Path) -> None:
+    """Refuse a file that is unusable once SQLite finishes or undoes an interrupted write.
+
+    This tries it only on a copy, because SQLite then deletes the journal, even of a damaged file.
+    """
+    journal, wal = (path.with_name(f"{path.name}{end}") for end in ("-journal", "-wal"))
+    beside = [file for file in (journal, wal) if file.exists()]
+    if not beside:
+        return
+    if not path.exists() or path.stat().st_size == 0:
+        # A crash while the file was created leaves an empty one, and a journal that says so.
+        if path.exists() and beside == [journal] and not any(_pages_before(journal)):
+            return
+        raise _RefusedError(f"{beside[0].name} is left without its data; move it away")
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=f"{path.name}-") as folder:
+        for file in (path, *beside):
+            shutil.copyfile(file, Path(folder) / file.name)
+        copy = sqlite3.connect(Path(folder) / path.name, isolation_level=None)
+        with contextlib.closing(copy):
+            _prepare(copy)
+            copy.execute(_SELECT).fetchall()  # Text can be damaged where the check does not look.
+
+
+def _pages_before(journal: Path) -> bytes:
+    """The number of pages that the file had before the write, from the journal's header."""
+    with journal.open("rb") as file:
+        return file.read(20)[16:]
 
 
 def _prepare(connection: sqlite3.Connection) -> None:
-    with _errors():
-        # FULL could lose the latest commit if the power fails right after it.
-        connection.execute("PRAGMA synchronous = EXTRA")
+    # FULL could lose the latest commit if the power fails right after it.
+    connection.execute("PRAGMA synchronous = EXTRA")
     with _transaction(connection):
         found = connection.execute("SELECT sql FROM sqlite_schema ORDER BY rowid").fetchall()
         if not found:
             for statement in SCHEMA:
                 connection.execute(statement)
         elif found != [(statement,) for statement in SCHEMA]:
-            raise StateError("its schema differs from the expected one")
+            raise _RefusedError("its schema differs from the expected one")
         [damage] = connection.execute("PRAGMA integrity_check(1)").fetchone()
         if damage != "ok":
-            raise StateError(f"it is damaged: {damage!r}")
-    with _errors():  # Only now, because it can change the file.
-        connection.execute("PRAGMA journal_mode = DELETE").fetchone()
+            raise _RefusedError(f"it is damaged: {damage!r}")
+    # Only now, because it can change the file.
+    connection.execute("PRAGMA journal_mode = DELETE").fetchone()
 
 
 @contextmanager
 def _transaction(connection: sqlite3.Connection) -> Iterator[None]:
-    with _errors():
-        connection.execute("BEGIN IMMEDIATE")
-        try:
-            yield
-            connection.execute("COMMIT")
-        except BaseException:
-            connection.rollback()
-            raise
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        connection.execute("COMMIT")
+    except BaseException:
+        connection.rollback()
+        raise
 
 
 @contextmanager
-def _errors() -> Iterator[None]:
-    """Turn every way SQLite can fail into one error, also for a value it cannot store."""
+def _errors(problem: str) -> Iterator[None]:
+    """Turn every way a file or value can fail into one error that says what it concerns."""
     try:
         yield
-    except (sqlite3.Error, OverflowError, UnicodeError) as error:
-        raise StateError(str(error)) from error
+    except (_RefusedError, sqlite3.Error, OSError, OverflowError, UnicodeError) as error:
+        raise StateError(f"{problem}: {error}") from error

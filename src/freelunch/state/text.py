@@ -10,13 +10,20 @@ _COLOR = re.compile(r"(?:\x1b|\\x1b|\\u001b|\\033)\[[0-9;?]*+[ -/]*+[@-~]")
 # After anything but a letter or digit, or after a newline or tab that is written out.
 _START = r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))"
 
+_SECRET_NAME = (
+    r"(?:pass(?:word|wd|phrase|code)|pwd|(?<![a-z])(?:pass|pw)(?![a-z])|secret|token(?!s\b)"
+    r"|credential|(?:api|private|access)[ _.-]?key|(?-i:_KEY)(?![a-z]))"
+)
+
 # When unsure where something ends, a pattern masks too much rather than too little. Each one
 # starts only where the character before cannot belong to it, and never gives back what it
 # matched, so the time it takes grows only with the length of the text.
 _MASKS = (
     (
         r"\g<1>[path]",  # Up to the quote that closes it, or without one to the end of the line.
-        r"(?i)([\"'])?(?:(?<![a-z0-9])[a-z]:|(?<![\w.\\/])/[a-z](?=[\\/])|(?<![\\/]))"
+        # Without a drive, `/users/` in small letters is part of a web address.
+        r"(?i)([\"'])?(?:(?<![a-z0-9])[a-z]:|(?<![\w.\\/])/[a-z](?=[\\/])"
+        r"|(?<![\\/])(?!(?-i:/++users)))"
         r"[\\/]++(?:Users|home)[\\/]++(?(1)(?:(?!\1)[^\r\n])*+|[^\r\n\"<>|]*+)",
     ),
     (
@@ -28,27 +35,36 @@ _MASKS = (
         r"\g<1>[key]@",  # A name and password in a URL, which can hold more than one `@`.
         r"(?<![^\s\"'<>])((?>[^\s\"'<>]*?://))(?:[^\s\"'<>@]*+@)++",
     ),
-    (r"\g<1>[key]", r"(?i)(authorization[\\\"']*+\s*+[:=]\s*+)[^\r\n]++"),
-    (r"\g<1>[key]", r"(?i)(bearer\s++)[^\s\"',;}]++"),
     (
-        r"\g<1>[key]",  # What follows a name that says it is secret.
-        r"(?i)(?<![\w.-])((?>[\w.-]*?(?:pass(?:word|wd|phrase|code)|pwd|secret|token(?!s\b)"
-        r"|credential|(?:api|private|access)[ _.-]?key))[\w.-]*+[\\\"']*+\s*+[:=]++>?\s*+)"
-        r"(?:([\"'])(?:\\.|(?!\2)[^\\\r\n])*+\2?"
-        r"|\\++([\"'])(?:(?!\3)[^\r\n])*+\3?"
+        r"\g<1>[key]",
+        r"(?i)((?:authorization|cookies?)(?:[\\\"']*+\s*+[:=]|[\\\"']++\s*+,)\s*+)[^\r\n]++",
+    ),
+    (r"\g<1>[key]", r"(?i)(bearer\s++)[^\s\"',;}]++"),
+    (r"\g<1>[key]", r"(?i)([?&](?:key|sig|signature)=)[^\s\"'<>&#]++"),
+    (r"\g<1>[key]", r"(?<!\S)((?:-u|--user)\s++[^\s:]++:)\S++"),
+    (
+        # What follows a name that says it is secret: after `:`, `=`, or `=>`, after the comma of
+        # a pair in quotes, or after the space of a command's option.
+        r"\g<1>[key]",
+        r"(?i)(?<![\w.-])((?=(--)?)(?>[\w.-]*?" + _SECRET_NAME + r")[\w.-]*+"
+        r"(?:[\\\"']*+\s*+[:=]++>?\s*+|[\\\"']++\s*+,\s*+|(?(2)\s++|(?!)))(?:b(?=[\"']))?+)"
+        r"(?:([\"'])(?:\\.|(?!\3)[^\\\r\n])*+\3?"
+        r"|\\++([\"'])(?:(?!\4)[^\r\n])*+\4?"
         r"|(?:[^\s,;]|[,;](?!\s|\Z))++)",
     ),
     (
         "[key]",
-        _START + r"(?:sk|pk|rk|gh[opsur]|github_pat|xox[abeoprs]|AKIA|AIza|eyJ)"
-        r"[A-Za-z0-9_.-]{8,}+",
+        _START + r"(?:(?:sk|pk|rk)[_-]|gh[opsur]_|github_pat_|glpat-|xox[abeoprs]-"
+        r"|A[KS]IA|AIza|eyJ|hf_(?=[A-Za-z0-9]{20}))[A-Za-z0-9_.-]{8,}+",
     ),
+    ("[email]", r"(?<![\w.%+-])(?:[\w.+-]|%(?!40))++%40[\w-]++(?:\.[\w-]++)++"),
     ("[email]", r"(?<![\w.%+-])[\w.%+-]++@[\w-]++(?:\.[\w-]++)++"),
     ("[ip]", r"(?<![0-9.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9]|\.[0-9])"),
     (
-        "[ip]",
+        "[ip]",  # A short form needs a digit and a longer group, unlike the slice `[::2]`.
         r"(?i)(?:(?<![0-9a-z_])|(?<=\\[nrt]))(?:(?:[0-9a-f]{1,4}+:){7}[0-9a-f]{1,4}+"
-        r"|(?:[0-9a-f]{1,4}+(?::[0-9a-f]{1,4}+){0,6}+)?::"
+        r"|(?=[a-f:]{0,40}[0-9])(?=[0-9a-f:]{0,40}[0-9a-f]{3})"
+        r"(?:[0-9a-f]{1,4}+(?::[0-9a-f]{1,4}+){0,6}+)?::"
         r"(?:[0-9a-f]{1,4}+(?::[0-9a-f]{1,4}+){0,6}+)?+)(?![g-z_])",
     ),
     ("[wallet]", _START + r"0x[0-9a-fA-F]{40}(?![A-Za-z0-9])"),

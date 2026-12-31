@@ -173,7 +173,7 @@ flowchart LR
 | 4b | Kept text | A record holds only masked, escaped summaries of at most 500 characters, and the length of the prompt but not its text. |
 | 4b | One transaction | A step's record and the progress it makes are saved together or not at all. |
 | 4b | Unknown outcome | A request without an outcome is recorded as unknown when the next run starts, and leaves the progress where it was. |
-| 4b | Damaged file | A damaged file, or one with another schema, is refused and left as it is. |
+| 4b | Damaged file | A damaged file, or one with another schema, is refused and left as it is, also with an interrupted write beside it. |
 | 4c | Full path | A fake-model run completes and logs rejection reasons. |
 | 4c | Startup | A second active run, stop, block, or unrecorded costs prevent both recovery and a run, while leftover temporary and archive files do not. |
 | 4c | Failed startup | An unreadable ledger, a mark mismatch, or a failed recovery write prevents the run. |
