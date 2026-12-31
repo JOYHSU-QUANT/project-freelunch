@@ -22,7 +22,7 @@ _MASKS = (
     (
         r"\g<1>[path]",  # Up to the quote that closes it, or without one to the end of the line.
         # Without a drive, `/users/` in small letters is part of a web address.
-        r"(?i)([\"'])?(?:(?<![a-z0-9])[a-z]:|(?<![\w.\\/])/[a-z](?=[\\/])"
+        r"(?i)([\"'])?(?:(?<![a-z0-9])[a-z]:|file:|(?<![\w.\\/])(?:/mnt)?/[a-z](?=[\\/])"
         r"|(?<![\\/])(?!(?-i:/++users)))"
         r"[\\/]++(?:Users|home)[\\/]++(?(1)(?:(?!\1)[^\r\n])*+|[^\r\n\"<>|]*+)",
     ),
@@ -41,13 +41,13 @@ _MASKS = (
     ),
     (r"\g<1>[key]", r"(?i)(bearer\s++)[^\s\"',;}]++"),
     (r"\g<1>[key]", r"(?i)([?&](?:key|sig|signature)=)[^\s\"'<>&#]++"),
-    (r"\g<1>[key]", r"(?<!\S)((?:-u|--user)\s++[^\s:]++:)\S++"),
+    (r"\g<1>[key]", r"(?<!\S)((?:-u\s*+|--user(?:\s++|=))[^\s:]++:)\S++"),
     (
         # What follows a name that says it is secret: after `:`, `=`, or `=>`, after the comma of
         # a pair in quotes, or after the space of a command's option.
         r"\g<1>[key]",
         r"(?i)(?<![\w.-])((?=(--)?)(?>[\w.-]*?" + _SECRET_NAME + r")[\w.-]*+"
-        r"(?:[\\\"']*+\s*+[:=]++>?\s*+|[\\\"']++\s*+,\s*+|(?(2)\s++|(?!)))(?:b(?=[\"']))?+)"
+        r"(?:[\\\"']*+\s*+[:=]++>?\s*+|[\\\"']++\s*+,\s*+|(?(2)\s++(?!--)|(?!)))(?:b(?=[\"']))?+)"
         r"(?:([\"'])(?:\\.|(?!\3)[^\\\r\n])*+\3?"
         r"|\\++([\"'])(?:(?!\4)[^\r\n])*+\4?"
         r"|(?:[^\s,;]|[,;](?!\s|\Z))++)",

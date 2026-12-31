@@ -333,9 +333,11 @@ def test_a_file_that_cannot_be_opened_is_refused_with_its_path(clock: Controlled
         {"detail": 5},
         {"note": b"x"},
         {"models": (None,)},
+        {"models": 5},
+        {"models": "fake/small"},
         {"call_id": "\ud800"},
     ],
-    ids=["detail", "note", "model", "call-id"],
+    ids=["detail", "note", "model", "number", "one-model", "call-id"],
 )
 def test_text_that_cannot_be_kept_is_a_failed_record(
     ledger: Path, clock: ControlledClock, values: dict[str, Any]
@@ -355,14 +357,19 @@ def test_a_long_list_of_models_is_cut_as_one_text(ledger: Path, clock: Controlle
         assert log.records()[1].models == ", ".join(["fake/small"] * 100)[:500]
 
 
-def test_a_journal_without_its_file_is_kept(ledger: Path, clock: ControlledClock) -> None:
+@pytest.mark.parametrize("empty", [False, True], ids=["missing", "empty"])
+def test_a_journal_without_its_data_is_kept(
+    ledger: Path, clock: ControlledClock, empty: bool
+) -> None:
+    if empty:
+        state_path(ledger).touch()
     journal = ledger.with_name("main.state.db-journal")
     journal.write_bytes(b"undo")
     with pytest.raises(StateError, match="main.state.db-journal is left without its data"):
         with open_run_log(ledger, clock):
             pass
     assert journal.read_bytes() == b"undo"
-    assert not state_path(ledger).exists()
+    assert state_path(ledger).exists() == empty
 
 
 def _crash_while_creating(ledger: str) -> None:
@@ -519,10 +526,13 @@ def test_an_interrupted_write_of_a_refused_file_is_kept(
     assert _files(ledger) == before
 
 
+@pytest.mark.parametrize("journal", [False, True], ids=["alone", "journal"])
 def test_an_empty_file_that_a_crash_left_becomes_a_new_log(
-    ledger: Path, clock: ControlledClock
+    ledger: Path, clock: ControlledClock, journal: bool
 ) -> None:
     state_path(ledger).touch()
+    if journal:
+        ledger.with_name("main.state.db-journal").touch()
     with open_run_log(ledger, clock) as log:
         log.start([])
     assert len(_records(ledger)) == 1

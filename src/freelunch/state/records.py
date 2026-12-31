@@ -197,7 +197,7 @@ class RunLog:
                     step=step,
                     reason=_kept(reason),
                     detail=_kept(detail),
-                    models=None if models is None else kept_text(", ".join(map(_checked, models))),
+                    models=_kept_models(models),
                     prompt_length=prompt_length,
                     max_output_tokens=max_output_tokens,
                     call_id=call_id,
@@ -223,6 +223,14 @@ class RunLog:
 
 def _kept(text: str | None) -> str | None:
     return None if text is None else kept_text(_checked(text))
+
+
+def _kept_models(models: tuple[str, ...] | None) -> str | None:
+    if models is None:
+        return None
+    if not isinstance(models, tuple):  # A text would be split into its letters.
+        raise _RefusedError(f"a record cannot hold {type(models).__name__} as a tuple of models")
+    return kept_text(", ".join(map(_checked, models)))
 
 
 def _checked(text: str) -> str:
@@ -266,7 +274,7 @@ def _check_interrupted_write(path: Path) -> None:
         return
     if not path.exists() or path.stat().st_size == 0:
         # A crash while the file was created leaves an empty one, and a journal that says so.
-        if path.exists() and beside == [journal] and not any(_pages_before(journal)):
+        if path.exists() and beside == [journal] and _is_of_a_new_file(journal):
             return
         raise _RefusedError(f"{beside[0].name} is left without its data; move it away")
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=f"{path.name}-") as folder:
@@ -278,10 +286,11 @@ def _check_interrupted_write(path: Path) -> None:
             copy.execute(_SELECT).fetchall()  # Text can be damaged where the check does not look.
 
 
-def _pages_before(journal: Path) -> bytes:
-    """The number of pages that the file had before the write, from the journal's header."""
+def _is_of_a_new_file(journal: Path) -> bool:
+    """Whether the journal is empty, or its header says that the file had no pages before."""
     with journal.open("rb") as file:
-        return file.read(20)[16:]
+        header = file.read(20)
+    return not header or header[16:] == bytes(4)
 
 
 def _prepare(connection: sqlite3.Connection) -> None:

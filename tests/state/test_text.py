@@ -68,6 +68,9 @@ PEM_END = PEM.replace("BEGIN", "END")
         ("run --api-key" + " abc123", "run --api-key [key]"),
         ("curl -u" + " ann:hunter2 x", "curl -u ann:[key] x"),
         ("curl --user" + " ann:hunter2", "curl --user ann:[key]"),
+        ("curl --user" + "=ann:hunter2", "curl --user=ann:[key]"),
+        ("curl -u" + "ann:hunter2", "curl -uann:[key]"),
+        ("--no-password --api-key" + " abc", "--no-password --api-key [key]"),
         ("ASIA" + "ABCDEFGHIJKLMNOP", "[key]"),
         ("hf_" + "abcdefghijklmnopqrstuvwx", "[key]"),
         ("glpat" + "-abcdefghij1234567890", "[key]"),
@@ -99,6 +102,8 @@ def test_text_that_looks_secret_or_personal_is_masked(text: str, kept: str) -> N
         ("in /" + "home/ann/x.py: line 3", "in [path]"),
         ("in /" + "Users/ann", "in [path]"),
         ("in /" + "c/Users/ann/x", "in [path]"),
+        ("in /mnt/" + "c/users/ann/x", "in [path]"),
+        ("in file:///" + "users/ann/x", "in [path]"),
     ],
 )
 def test_a_path_in_a_home_folder_is_masked(text: str, kept: str) -> None:
@@ -161,7 +166,8 @@ def test_control_characters_are_escaped_within_the_length() -> None:
         "/Users/", "/home/a ", "://", "password", "password ", "bearer ", "-----BEGIN ",
         PEM, "-----END ", "0x", "T", "eyJ.", "'", "'/home/", "\\\"", "secret", "token=",
         "password='", "Authorization", "a://", "://a", "a/", "aB1/", "\x1b[", "\x1b[0", "\\n",
-        "f::", "a:a:", "1:1:", "--", "--password ", "-u ", "%", "a%40", "cookie", "'cookie'",
+        "f::", "a:a:", "1:1:", "--", "--password ", "-u ", "-u", "--user=", "/mnt/c/", "file:",
+        "%", "a%40", "cookie", "'cookie'",
         "&key=", "hf_", "pass", "_KEY",
     ],
 )  # fmt: skip
