@@ -42,6 +42,7 @@ ARCHIVE = f"main.db.archive-{ATTEMPT}"
 BACKUP = f"main.db.backup-{ATTEMPT}"
 LATER = "2026-12-24T03:15:01.123456Z"
 LATER_ATTEMPT = "20261224T031501123456Z"
+LACKING = "WARNING: the restored ledger has entries that the old one lacks"
 LOCKS = ["main.db.admin-lock", "main.db.lock"]
 
 
@@ -817,7 +818,31 @@ def test_an_entry_that_was_entered_again_is_not_entered_twice_after_restoring_ba
     }
     # Each entry that the restored ledger has is matched only once.
     assert marked == dict(zip(again, kept, strict=True))
-    assert "WARNING: the old ledger was restored too" in output
+    assert LACKING in output
+
+
+def test_entries_of_a_replacement_may_already_be_in_the_restored_archive(
+    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    human.clock.advance(seconds=1)
+    assert human.run(*REPLACE) == 0
+    with open_ledger(path, human.clock) as ledger, ledger.write() as writer:
+        writer.other_cost(80, ["2026-12"], reason="server")
+    human.clock.advance(seconds=1)
+    capsys.readouterr()
+    assert human.run(*_restore(f"main.db.archive-{LATER_ATTEMPT}")) == 0
+    assert LACKING in capsys.readouterr().out
+
+
+def test_a_backup_from_before_the_lost_entries_cannot_have_them_in_another_form(
+    backed_up: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open_ledger(backed_up, human.clock) as ledger, ledger.write() as writer:
+        writer.other_cost(80, ["2026-12"], reason="server")
+    assert human.run(*_restore()) == 0
+    output = capsys.readouterr().out
+    assert "will lack these entries" in output
+    assert LACKING not in output
 
 
 def test_a_call_that_is_open_in_both_ledgers_is_not_left_out(
@@ -856,6 +881,25 @@ def test_a_restore_warns_about_a_copy_with_a_later_entry(
     assert human.run(*_restore()) == 1
     warning = f"WARNING: main.db.backup-{LATER_ATTEMPT} has a later entry, {LATER}, and 4 entries,"
     assert warning in capsys.readouterr().out
+
+
+def test_a_repeated_restore_does_not_warn_about_the_old_ledger_itself(
+    backed_up: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open_ledger(backed_up, human.clock) as ledger, ledger.write() as writer:
+        writer.stop("later")
+
+    def fail(folder: Path) -> None:
+        raise OSError(errno.EIO, "I/O error")
+
+    assert human.run(*_restore(), flush=fail) == 1  # Archived, but nothing is installed.
+    assert not backed_up.exists()
+    capsys.readouterr()
+    human.clock.advance(seconds=1)
+    assert human.run(*_restore()) == 0
+    output = capsys.readouterr().out
+    assert "Old ledger, already archived as" in output
+    assert "has a later entry" not in output
 
 
 def test_lost_corrections_and_costs_entered_as_the_text_says_count_once(

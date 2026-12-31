@@ -119,7 +119,7 @@ flowchart LR
 | Run limits | Save state and exit at a daily, monthly, step, or time limit. |
 | Per-call rejection | The run may continue after a call exceeds the per-call limit, and the attempt uses up the step. |
 | Other rejections | Save state and exit. |
-| Limit values | Set step and time limits during implementation. |
+| Limit values | A run has at most 20 steps and 30 minutes. |
 | Limit and schedule changes | Only a human can change step limits, time limits, or the schedule. |
 | Resume | Continue from recorded state after interruption. |
 | Unknown outcomes | Do not automatically retry an external action whose outcome is unknown. |

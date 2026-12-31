@@ -173,7 +173,7 @@ def _inspect(path: Path, options: argparse.Namespace, clock: UtcClock, *, roll_b
             " entries, and is not compared here. If its history is the one to keep, answer no and"
             " restore from it."
             for file, copy in copies.items()
-            if copy.latest_at > source.latest_at
+            if copy.latest_at > source.latest_at and copy != old
         ]
         if old is not None:
             with open_copy(source, clock) as restored, open_copy(old, clock) as before:

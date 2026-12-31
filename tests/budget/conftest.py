@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from freelunch.budget import CallRequest, Gateway, Reason, Rejected
-from freelunch.ledger import open_ledger
+from freelunch.ledger import Kind, open_ledger
 from freelunch.llm import FakeModel, ModelRequest, Reply
 from tests.conftest import ControlledClock
 from tests.ledger.conftest import create_main
@@ -34,10 +34,19 @@ class ActingModel(FakeModel):
         return super().send(request)
 
 
-def assert_rejected(gateway: Gateway, reason: Reason, request: CallRequest = REQUEST) -> None:
-    outcome = gateway.call(request)
+def reason_of(outcome: object) -> Reason:
     assert isinstance(outcome, Rejected)
-    assert outcome.reason is reason
+    assert outcome.detail
+    return outcome.reason
+
+
+def assert_rejected(gateway: Gateway, reason: Reason, request: CallRequest = REQUEST) -> None:
+    assert reason_of(gateway.call(request)) is reason
+
+
+def add_control(path: Path, clock: ControlledClock, kind: Kind) -> None:
+    with open_ledger(path, clock) as ledger, ledger.write() as writer:
+        {Kind.STOP: writer.stop, Kind.BLOCK: writer.block}[kind]("checking")
 
 
 def crash_during_a_call(path: str) -> None:

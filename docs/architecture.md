@@ -55,9 +55,15 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Limits | Keep all limits, including step, time, and call timeout, in `src/freelunch/budget/limits.py`. |
 | Limit changes | Every change requires a PR. |
 | Limit overrides | Environment and database values cannot override limits. |
+| Run object | `__main__` gives `agent` one `Run` of `budget` for each run, which offers only the next step and its call. |
 | Step permission | `agent` gets permission from `budget` before each step, including steps without a model call. |
+| Permission granted | It returns the month's and the day's remaining allowance, and only if the run has time left and the ledger would allow the cheapest possible call. In the last 120 seconds a step can begin, but its call is refused. |
+| Permission refused | It gives the same [reasons](#rejection-reasons) as a call, and the run ends. |
+| Calls in a step | A step allows one call, and a rejected call uses it up. |
 | Step and time limits | `budget` counts from zero for each run and refuses steps and calls past either limit. |
+| Run time | The monotonic clock measures it, so a change of the system time cannot extend a run. |
 | Remaining time | `budget` refuses a call whose full timeout does not fit in the remaining run time. |
+| Waiting for the ledger | It counts as run time, so `budget` checks the time again once it has locked the ledger. If it cannot lock it, the reason is `ledger_busy`, even if the time ran out meanwhile. |
 | Import test | `tests/test_imports.py` finds every module in `src/freelunch/` and checks its imports against this table. |
 | New modules | A module missing from this table fails the import test. |
 | Dynamic imports | Code in `src/freelunch/` never uses `importlib`, `runpy`, `pkgutil`, `builtins`, `__import__`, `__builtins__`, `exec`, `eval`, `sys.modules`, or a bare `import freelunch`. |
@@ -190,7 +196,8 @@ write that fails later, such as on a full disk, still gives `unreadable_ledger` 
 
 | Reason | When |
 |---|---|
-| `step_limit`, `time_limit` | The run has reached its step or time limit, or the call's timeout does not fit. |
+| `step_limit` | The run has used all its steps, or the call is not the first one of a step it was given. |
+| `time_limit` | The run has used all its time, or the call's full timeout does not fit in what is left. |
 | `invalid_request` | The models are not a tuple of at least one name, the prompt is not valid text, or the maximum output tokens are not a whole number above zero. |
 | `unapproved_model` | A model that may answer is not in the approved list, which also holds every known price. |
 | `unreadable_ledger` | The ledger is missing, damaged, or cannot be read. |

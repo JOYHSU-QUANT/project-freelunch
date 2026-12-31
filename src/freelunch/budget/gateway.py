@@ -27,6 +27,7 @@ from freelunch.ledger import (
     OpenCall,
     RejectedEntryError,
     UnrecordedCost,
+    Writer,
     has_unrecorded_costs,
     open_ledger_for_model,
     save_unrecorded_cost,
@@ -37,6 +38,8 @@ from freelunch.llm import ModelClient, ModelRequest, NotSentError, Reply
 class Reason(StrEnum):
     """Why a call was rejected. docs/architecture.md defines each one."""
 
+    STEP_LIMIT = "step_limit"
+    TIME_LIMIT = "time_limit"
     INVALID_REQUEST = "invalid_request"
     UNAPPROVED_MODEL = "unapproved_model"
     UNREADABLE_LEDGER = "unreadable_ledger"
@@ -67,6 +70,14 @@ class Rejected:
 
     reason: Reason
     detail: str
+
+
+@dataclass(frozen=True)
+class Allowance:
+    """What is left of the month's and the day's limits, always enough for the cheapest call."""
+
+    month_micro_usd: int
+    day_micro_usd: int
 
 
 @dataclass(frozen=True)
@@ -101,6 +112,9 @@ class SettlementFailed:
 
 
 type Outcome = Answered | Failed | Rejected | SettlementFailed
+
+# What the caller checks before every reason that needs the ledger, such as its own time limit.
+type Refusal = Callable[[], Rejected | None]
 
 
 class UnsavedCostError(SystemExit):
@@ -172,9 +186,27 @@ class Gateway:
             return _ledger_rejection(error)
         return calls
 
-    def call(self, request: CallRequest) -> Outcome:
+    def allowance(self, refusal: Refusal = lambda: None) -> Allowance | Rejected:
+        """What calls may still cost, or why even the cheapest one may not be made now."""
+        rejected = refusal()
+        if rejected:
+            return rejected
+        try:
+            with self._open() as ledger, ledger.write() as writer:
+                rejected = self._rejection(ledger, writer, CHEAPEST_CALL_MICRO_USD, refusal)
+                if rejected:
+                    return rejected
+                spent = ledger.counted_for_limits(writer.now[:10])
+        except LedgerError as error:
+            return _ledger_rejection(error)
+        return Allowance(
+            limits.MONTH_MICRO_USD - spent.month_micro_usd,
+            limits.DAY_MICRO_USD - spent.day_micro_usd,
+        )
+
+    def call(self, request: CallRequest, refusal: Refusal = lambda: None) -> Outcome:
         """Make one call. Asking again after a failure is a new call with its own cost."""
-        checked = _checked(request)
+        checked = refusal() or _checked(request)
         if isinstance(checked, Rejected):
             return checked
         reserved = worst_case(checked.models, checked.prompt, checked.max_output_tokens)
@@ -186,8 +218,7 @@ class Gateway:
         with ledger:
             try:
                 with ledger.write() as writer:
-                    writer.check_ready()
-                    rejected = self._rejection(ledger, writer.now[:10], reserved)
+                    rejected = self._rejection(ledger, writer, reserved, refusal)
                     if rejected is None:
                         writer.reserve(call_id, reserved)
             except LedgerError as error:
@@ -219,16 +250,22 @@ class Gateway:
                 return Rejected(reason, f"since {active[0].written_at}: {active[0].reason}")
         return None
 
-    def _rejection(self, ledger: Ledger, today: str, reserved: int) -> Rejected | None:
-        """Why this call may not be made now.
+    def _rejection(
+        self, ledger: Ledger, writer: Writer, reserved: int, refusal: Refusal
+    ) -> Rejected | None:
+        """Why this call may not be made now, once the ledger is locked.
 
         Only a call above its own limit lets a run continue with a cheaper one, so whatever would
         reject every call is checked before that limit.
         """
+        late = refusal()  # Again, because waiting for the lock takes time.
+        if late:
+            return late
+        writer.check_ready()
         closed = self._closed(ledger)
         if closed:
             return closed
-        spent = ledger.counted_for_limits(today)
+        spent = ledger.counted_for_limits(writer.now[:10])
         too_large = reserved > limits.CALL_MICRO_USD
         needed = CHEAPEST_CALL_MICRO_USD if too_large else reserved
         for reason, used, limit in (
