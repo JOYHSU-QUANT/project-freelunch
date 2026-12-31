@@ -10,12 +10,12 @@ import tempfile
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Concatenate, Literal, Self
 
-from freelunch.clock import UtcClock
+from freelunch.clock import UtcClock, utc_text
 from freelunch.ledger.errors import (
     ClockBehindError,
     InterruptedWriteError,
@@ -156,13 +156,6 @@ class UnrecordedLine:
     file: str
     number: int
     sha256: str
-
-
-def utc_text(now: datetime) -> str:
-    """The one text format for times, which sorts in time order."""
-    if now.utcoffset() != timedelta(0):
-        raise ValueError("the clock must give timezone-aware UTC times")
-    return now.replace(tzinfo=None).isoformat(timespec="microseconds") + "Z"
 
 
 def utc_day(now: datetime) -> str:

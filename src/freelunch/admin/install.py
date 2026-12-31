@@ -15,7 +15,7 @@ from freelunch.admin.console import (
 )
 from freelunch.admin.lost import lost_lines
 from freelunch.admin.plans import control_lines
-from freelunch.clock import UtcClock
+from freelunch.clock import UtcClock, utc_text
 from freelunch.ledger import (
     InterruptedWriteError,
     LedgerCopy,
@@ -40,7 +40,6 @@ from freelunch.ledger import (
     temporary_path,
     unrecorded_path,
     utc_day,
-    utc_text,
 )
 from freelunch.state import run_lock
 

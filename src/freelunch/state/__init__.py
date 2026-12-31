@@ -1,5 +1,20 @@
-"""What a run keeps outside the ledger. So far, the lock that allows one active run."""
+"""What a run keeps outside the ledger: its progress, its log, and the lock that allows one run."""
 
 from freelunch.state.locks import LockHeldError, hold_lock, run_lock
+from freelunch.state.records import Event, Record, RunLog, StateError, open_run_log, state_path
+from freelunch.state.text import KEPT_CHARACTERS, kept_text, printable
 
-__all__ = ["LockHeldError", "hold_lock", "run_lock"]
+__all__ = [
+    "KEPT_CHARACTERS",
+    "Event",
+    "LockHeldError",
+    "Record",
+    "RunLog",
+    "StateError",
+    "hold_lock",
+    "kept_text",
+    "open_run_log",
+    "printable",
+    "run_lock",
+    "state_path",
+]

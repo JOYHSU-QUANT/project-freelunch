@@ -8,7 +8,7 @@ from pathlib import Path
 
 from freelunch.clock import UtcClock
 from freelunch.ledger import utc_day
-from freelunch.state import hold_lock
+from freelunch.state import hold_lock, printable
 
 CHANGED = "what was shown has changed since; run the command again"
 
@@ -43,11 +43,6 @@ class Session:
             answer = ""
         if answer != "yes":
             raise RefusedError("nothing was written, because the answer was not yes")
-
-
-def printable(text: str) -> str:
-    """Text from a file or a file name could otherwise move the cursor or hide a warning."""
-    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
 
 
 def show(*lines: str) -> None:

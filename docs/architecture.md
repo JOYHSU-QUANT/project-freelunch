@@ -13,7 +13,7 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | `ledger` | Money entries, control events, totals, and the unrecorded-cost file format | — |
 | `state` | Progress, run log, and run lock | — |
 | `llm` | Fake model first, then OpenRouter | — |
-| `clock` | Clock interface, UTC clock, and monotonic clock | — |
+| `clock` | Clock interface, UTC clock, monotonic clock, and the text format for times | — |
 | `budget` | Approved models and prices, limit checks, reservations, model calls, and settlements | `ledger`, `llm` |
 | `agent` | Reads state, decides, acts, and records | `budget`, `state` |
 | `admin` | Human commands for the ledger and controls | `ledger`, `state` |
@@ -211,6 +211,44 @@ write that fails later, such as on a full disk, still gives `unreadable_ledger` 
 | `call_limit` | The reservation is above the limit of one call. |
 | `month_limit` | The reservation does not fit in the month's remaining allowance, checked before `call_limit` for the cheapest possible call. |
 | `day_limit` | The reservation does not fit in the day's remaining allowance, checked before `call_limit` for the cheapest possible call. |
+
+## Run records
+
+`state` keeps the progress and the run log of a ledger's runs in `data/<name>.state.db`.
+
+| Area | Rule |
+|---|---|
+| Append-only | One SQLite table holds one row per record. The database refuses to change, delete, or replace a row. |
+| Progress | Every record holds the number of the work item the agent does next, starting at 0, so a record and the progress it makes are saved together or not at all. The latest record is the current progress. |
+| Durability | Each record is on disk before the run goes on, with the same SQLite settings as the ledger. |
+| Failure | Any error in opening, reading, or writing the file is one typed error, after which the run makes no further model call and exits with an error. |
+| Missing or damaged file | A missing or empty file starts at item 0. A damaged file, or one with another schema, is refused and left as it is, so a human must move it away, together with a `-journal` file beside it, to start over. A journal without its file is refused too, because SQLite would delete it. |
+| Ledger commands | `admin` never creates, archives, backs up, or restores this file, because it holds no money. Progress continues after the ledger is replaced or restored. |
+| Isolation | Once the agent has its own process, it may not access `data/`, so another process must write its records. |
+
+| Record | When | Holds, besides its run, time, and progress |
+|---|---|---|
+| `start` | The run begins | — |
+| `unknown` | Together with `start`, for each call that recovery settled, or if it settled none, for a last request without an outcome, even if an `end` follows it | Call ID and settled cost, if known |
+| `request` | Before each call | Step, decision, models, prompt length in characters but never the prompt, and maximum output tokens |
+| `answered` | After the call | Step, answer, model, call ID, cost, why that is not the reported cost, and tokens |
+| `failed` | After the call | Step, error, call ID, cost, and why that is not the reported cost |
+| `rejected` | After a refused call or step | Step, reason, and its detail |
+| `settlement_failed` | After the call | Step, error, call ID, and cost |
+| `end` | The run ends | Why |
+
+| Kept text | Rule |
+|---|---|
+| Where | `state` applies these rules to every decision, answer, error, detail, note, reason, and model name when it writes them, so no caller can skip them. |
+| Mask | Replace what looks like a key, password, email address, IP address, wallet address, or path in a home folder with `[key]`, `[email]`, `[ip]`, `[wallet]`, or `[path]`. |
+| Too much, not too little | If the end is unclear, mask more: a path or an `Authorization` value without quotes up to the end of the line, and a value in quotes up to the closing quote. |
+| Color codes | Remove them first, because one inside or before a key would hide it. |
+| Long mixed text | Mask any run of 32 or more letters, digits, `_`, `+`, and `-` with both a letter and a digit as a key, even if it is harmless. With a capital, a small letter, and a digit, a `/` counts too. |
+| Escape | Escape every character that is not printable, so text cannot hide or forge a line. |
+| Cut | Keep the first 500 characters, only after masking, because a key that is cut off no longer looks like one. |
+| Limit of masking | It finds known shapes, not names or other personal details, so never publish the file. Git ignores it and the pre-commit hook refuses it. |
+| Not text | Any other type of value, such as a missing model name, is a failed record. |
+| Call IDs | Keep them unchanged, because `budget` makes them and they would look like keys. |
 
 ## Tests
 
