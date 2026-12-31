@@ -67,8 +67,8 @@ sequenceDiagram
 
 ## PR plan
 
-PR 1 and PR 3 are each split into three PRs to keep each review small. "PR 1" and "PR 3" below mean
-all three.
+PR 1, PR 3, and PR 4 are each split into three PRs to keep each review small. "PR 1", "PR 3", and
+"PR 4" below mean all three.
 
 ```mermaid
 flowchart LR
@@ -78,7 +78,9 @@ flowchart LR
     PR2 --> PR3a["3a · Money entries"]
     PR3a --> PR3b["3b · Recovery and repair"]
     PR3b --> PR3c["3c · Backup and restore"]
-    PR3c --> PR4["4 · Local agent run"]
+    PR3c --> PR4a["4a · Run limits"]
+    PR4a --> PR4b["4b · Run records"]
+    PR4b --> PR4c["4c · Local agent run"]
 ```
 
 | PR | Deliverable |
@@ -90,7 +92,9 @@ flowchart LR
 | 3a | Other costs, income, refunds, credit purchases, and corrections through `admin` |
 | 3b | Startup recovery and unrecorded-cost repair |
 | 3c | Ledger backup, replacement, and restore, and opening spend with archived costs |
-| 4 | Manual entry point, step and time limits, agent loop, progress, and run records |
+| 4a | Step and time limits, one call for each step, and the remaining allowance through `budget` |
+| 4b | Progress and run records in `state`, with kept summaries and redaction |
+| 4c | Manual entry point, startup, agent loop, and the demo |
 
 ### PR acceptance
 
@@ -163,26 +167,30 @@ flowchart LR
 | 3c | Unknown call | A repair and `settle` refuse its line, and restoring a new backup brings its cost to opening spend. |
 | 3c | Evidence | No command changes or deletes an unreadable ledger or a file beside it, except to archive them. |
 | 3c | Restored backup | Opening spend from before the latest restore does not allow resume or lift. |
-| 4 | Full path | A fake-model run completes and logs rejection reasons. |
-| 4 | Startup | A second active run, stop, block, or unrecorded costs prevent both recovery and a run, while leftover temporary and archive files do not. |
-| 4 | Failed startup | An unreadable ledger, a mark mismatch, or a failed recovery write prevents the run. |
-| 4 | Run limits | `budget` refuses steps and calls past the step or time limit with a typed reason, and the run saves state and exits. |
-| 4 | Rejections | Only a per-call limit rejection lets the run continue. |
-| 4 | Failed record | The run makes no further model calls and exits with an error. |
-| 4 | Interrupted call | Its outcome is logged as unknown, and asking again uses a new reservation. |
-| 4 | Restart | Stop and block persist, and the agent resumes from recorded state. |
+| 4a | Run limits | `budget` refuses steps and calls past the step or time limit with a typed reason. |
+| 4a | One call | A second call in a step is refused, also after a rejected one. |
+| 4a | Allowance | A step returns the remaining allowance, and whatever would reject the cheapest call refuses it. |
+| 4b | Kept text | A record holds only redacted, escaped summaries of at most 500 characters, and the length of the prompt but not its text. |
+| 4b | One transaction | A step's record and the progress it makes are saved together or not at all. |
+| 4c | Full path | A fake-model run completes and logs rejection reasons. |
+| 4c | Startup | A second active run, stop, block, or unrecorded costs prevent both recovery and a run, while leftover temporary and archive files do not. |
+| 4c | Failed startup | An unreadable ledger, a mark mismatch, or a failed recovery write prevents the run. |
+| 4c | Run limits | At a step or time limit, the run saves state and exits. |
+| 4c | Rejections | Only a per-call limit rejection lets the run continue. |
+| 4c | Failed record | The run makes no further model calls and exits with an error. |
+| 4c | Interrupted call | Its outcome is logged as unknown, and asking again uses a new reservation. |
+| 4c | Restart | Stop and block persist, and the agent resumes from recorded state. |
 
 ### Completion
 
 | Item | Rule |
 |---|---|
-| Phase 1 | It closes after all eight PRs merge and the acceptance checks pass. |
-| Merge decision | All eight PRs are expected to touch [protected paths](../architecture.md#protected-paths), so the project owner decides. |
+| Phase 1 | It closes after all ten PRs merge and the acceptance checks pass. |
+| Merge decision | All ten PRs are expected to touch [protected paths](../architecture.md#protected-paths), so the project owner decides. |
 
 ## Decisions and prerequisites
 
 | Item | When |
 |---|---|
-| Define run log fields, kept summaries, and redaction in the [architecture](../architecture.md) | Before PR 4 |
-| Set the step and run time limits in `budget/limits.py` | In PR 4 |
+| Define run log fields, kept summaries, and redaction in the [architecture](../architecture.md) | In PR 4b |
 | Check the applicable [process isolation and provider prerequisites](../architecture.md#process-isolation) | Before connecting a real key or enabling agent code execution or file writes |

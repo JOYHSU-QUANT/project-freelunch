@@ -21,6 +21,7 @@ from tests.budget.conftest import (
     REQUEST,
     RESERVED,
     ActingModel,
+    add_control,
     assert_rejected,
     open_for_calls,
 )
@@ -64,16 +65,13 @@ class RealModel(FakeModel):
     real_provider = True
 
 
-def _write(path: Path, clock: ControlledClock, kind: Kind) -> None:
-    with open_ledger(path, clock) as ledger, ledger.write() as writer:
-        {Kind.STOP: writer.stop, Kind.BLOCK: writer.block}[kind]("checking")
-
-
 def test_the_limits_are_those_of_the_experiment_rules() -> None:
     assert limits.MONTH_MICRO_USD == 10_000_000
     assert limits.DAY_MICRO_USD == 500_000
     assert limits.CALL_MICRO_USD == 100_000
     assert limits.CALL_TIMEOUT_SECONDS == 120
+    assert limits.STEPS_PER_RUN == 20
+    assert limits.RUN_SECONDS == 1800
 
 
 @pytest.mark.parametrize(
@@ -207,7 +205,7 @@ def test_the_limits_start_again_with_the_next_day_and_month(
 def test_a_stop_or_block_rejects_every_call_and_says_why(
     path: Path, clock: ControlledClock, gateway: Gateway, kind: Kind, reason: Reason
 ) -> None:
-    _write(path, clock, kind)
+    add_control(path, clock, kind)
     # A request over its own limit must not hide the reason that ends the run.
     for request_ in (REQUEST, ONE_OVER):
         assert gateway.call(request_) == Rejected(reason, f"since {START}: checking")

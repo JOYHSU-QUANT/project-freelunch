@@ -22,7 +22,7 @@ def lost_lines(restored: Ledger, old: Ledger) -> list[str]:
     pairs = zip(entries, others, strict=False)
     kept = sum(1 for _ in takewhile(lambda pair: pair[0] == pair[1], pairs))
     counted = totals(entries)
-    # A human can have entered these again after an earlier restore.
+    # A human can have entered these again after an earlier replace or restore.
     same = defaultdict(list)
     amounts = totals(others)
     for entry in others[kept:]:
@@ -56,10 +56,11 @@ def lost_lines(restored: Ledger, old: Ledger) -> list[str]:
     lines += [open_call_line(call) for call in old.open_calls() if call.call_id in lost_calls]
     if not lines:
         return []
-    if any(entry.kind is Kind.RESTORE for entry in entries[kept:]):
+    if len(others) > kept:
         lines.append(
-            "WARNING: the old ledger was restored too, so what was entered in it again can already"
-            " be in the restored ledger in another form. Check before you enter any of these."
+            "WARNING: the restored ledger has entries that the old one lacks, so what was entered"
+            " again after an earlier replace or restore can already be in it in another form. Check"
+            " before you enter any of these."
         )
     return ["WARNING: the restored ledger will lack these entries of the old one:", *lines]
 
