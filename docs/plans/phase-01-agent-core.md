@@ -169,7 +169,7 @@ flowchart LR
 | 3c | Restored backup | Opening spend from before the latest restore does not allow resume or lift. |
 | 4a | Run limits | `budget` refuses steps and calls past the step or time limit with a typed reason. |
 | 4a | One call | A second call in a step is refused, also after a rejected one. |
-| 4a | Allowance | A step returns the remaining allowance, and whatever would reject the cheapest call refuses it. |
+| 4a | Allowance | A step returns the remaining allowance, and is refused if the ledger would not allow the cheapest call. |
 | 4b | Kept text | A record holds only redacted, escaped summaries of at most 500 characters, and the length of the prompt but not its text. |
 | 4b | One transaction | A step's record and the progress it makes are saved together or not at all. |
 | 4c | Full path | A fake-model run completes and logs rejection reasons. |

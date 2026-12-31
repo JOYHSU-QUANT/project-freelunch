@@ -57,13 +57,13 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Limit overrides | Environment and database values cannot override limits. |
 | Run object | `__main__` gives `agent` one `Run` of `budget` for each run, which offers only the next step and its call. |
 | Step permission | `agent` gets permission from `budget` before each step, including steps without a model call. |
-| Permission granted | It returns the month's and the day's remaining allowance, and only if the cheapest possible call could still be made. |
+| Permission granted | It returns the month's and the day's remaining allowance, and only if the run has time left and the ledger would allow the cheapest possible call. In the last 120 seconds a step can begin, but its call is refused. |
 | Permission refused | It gives the same [reasons](#rejection-reasons) as a call, and the run ends. |
 | Calls in a step | A step allows one call, and a rejected call uses it up. |
 | Step and time limits | `budget` counts from zero for each run and refuses steps and calls past either limit. |
 | Run time | The monotonic clock measures it, so a change of the system time cannot extend a run. |
 | Remaining time | `budget` refuses a call whose full timeout does not fit in the remaining run time. |
-| Waiting for the ledger | It counts as run time, so `budget` checks the time again once it has locked the ledger. |
+| Waiting for the ledger | It counts as run time, so `budget` checks the time again once it has locked the ledger. If it cannot lock it, the reason is `ledger_busy`, even if the time ran out meanwhile. |
 | Import test | `tests/test_imports.py` finds every module in `src/freelunch/` and checks its imports against this table. |
 | New modules | A module missing from this table fails the import test. |
 | Dynamic imports | Code in `src/freelunch/` never uses `importlib`, `runpy`, `pkgutil`, `builtins`, `__import__`, `__builtins__`, `exec`, `eval`, `sys.modules`, or a bare `import freelunch`. |
