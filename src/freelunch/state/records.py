@@ -296,9 +296,11 @@ def _is_of_a_new_file(journal: Path) -> bool:
 def _prepare(connection: sqlite3.Connection) -> None:
     # FULL could lose the latest commit if the power fails right after it.
     connection.execute("PRAGMA synchronous = EXTRA")
+    # Before the transaction, which gives even an empty file a page. It undoes a cut-off write.
+    [pages] = connection.execute("PRAGMA page_count").fetchone()
     with _transaction(connection):
         found = connection.execute("SELECT sql FROM sqlite_schema ORDER BY rowid").fetchall()
-        if not found:
+        if pages == 0:
             for statement in SCHEMA:
                 connection.execute(statement)
         elif found != [(statement,) for statement in SCHEMA]:

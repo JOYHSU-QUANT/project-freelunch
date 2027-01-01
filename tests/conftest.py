@@ -41,6 +41,16 @@ class TickingClock(ControlledClock):
         return super().now()
 
 
+class Stopwatch:
+    """Elapsed time that moves only when a test moves it, from a start other than zero."""
+
+    def __init__(self) -> None:
+        self.time = 5000.0
+
+    def seconds(self) -> float:
+        return self.time
+
+
 class NetworkBlockedError(RuntimeError):
     """A test tried to reach a host other than loopback."""
 
@@ -213,3 +223,8 @@ def _every_worker_is_checked() -> Iterator[None]:
 @pytest.fixture
 def clock() -> ControlledClock:
     return ControlledClock()
+
+
+@pytest.fixture
+def stopwatch() -> Stopwatch:
+    return Stopwatch()

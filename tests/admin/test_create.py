@@ -277,7 +277,7 @@ def test_create_is_refused_while_a_run_is_active(
     with run_lock(ledger_path("main")):
         assert human.run(*CREATE) == 1
     assert _files() == LOCKS
-    assert "a run is active" in capsys.readouterr().err
+    assert "a run or an admin command is active" in capsys.readouterr().err
 
 
 def test_create_keeps_other_admin_commands_and_runs_out_while_it_asks(

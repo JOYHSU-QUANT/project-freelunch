@@ -1,11 +1,12 @@
 """Makes text from models, errors, and files safe to keep and to show."""
 
 import re
+import sys
 
 KEPT_CHARACTERS = 500
 
 # Color codes, also when written out, would split a key or hide where it starts.
-_COLOR = re.compile(r"(?:\x1b|\\x1b|\\u001b|\\033)\[[0-9;?]*+[ -/]*+[@-~]")
+_COLOR = re.compile(r"(?:\x1b|\\x1b|\\u001b|\\033)\[[0-9;:?]*+[ -/]*+[@-~]")
 
 # After anything but a letter or digit, or after a newline or tab that is written out.
 _START = r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))"
@@ -41,13 +42,15 @@ _MASKS = (
     ),
     (r"\g<1>[key]", r"(?i)(bearer\s++)[^\s\"',;}]++"),
     (r"\g<1>[key]", r"(?i)([?&](?:key|sig|signature)=)[^\s\"'<>&#]++"),
-    (r"\g<1>[key]", r"(?<!\S)((?:-u\s*+|--user(?:\s++|=))[^\s:]++:)\S++"),
+    (r"\g<1>[key]", r"(?<!\S)((?:-u\s*+|-[A-Za-z]{1,9}u\s++|--user(?:\s++|=))[^\s:]++:)\S++"),
     (
         # What follows a name that says it is secret: after `:`, `=`, or `=>`, after the comma of
         # a pair in quotes, or after the space of a command's option.
         r"\g<1>[key]",
         r"(?i)(?<![\w.-])((?=(--)?)(?>[\w.-]*?" + _SECRET_NAME + r")[\w.-]*+"
-        r"(?:[\\\"']*+\s*+[:=]++>?\s*+|[\\\"']++\s*+,\s*+|(?(2)\s++(?!--)|(?!)))(?:b(?=[\"']))?+)"
+        r"(?:[\\\"']*+\]?+\s*+[:=]++>?\s*+|[\\\"']++\s*+,\s*+|(?(2)\s++(?!--)|(?!)))(?:b(?=[\"']))?+)"
+        # A type may come before the value, as in `key: str | None = "x"`.
+        r"(?:(?:(?<=:)|(?<=:\s))[\w.,| \[\]]{1,80}?\s=\s++)?"
         r"(?:([\"'])(?:\\.|(?!\3)[^\\\r\n])*+\3?"
         r"|\\++([\"'])(?:(?!\4)[^\r\n])*+\4?"
         r"|(?:[^\s,;]|[,;](?!\s|\Z))++)",
@@ -71,16 +74,25 @@ _MASKS = (
     ("[wallet]", _START + r"bc1[a-z0-9]{25,}+"),
     ("[wallet]", _START + r"[13T][1-9A-HJ-NP-Za-km-z]{25,34}(?![A-Za-z0-9])"),
     (
-        "[key]",  # Anything else that is this long and mixes letters and digits.
-        r"(?<![A-Za-z0-9_+-])(?=[A-Za-z_+-]*+[0-9])(?=[0-9_+-]*+[A-Za-z])[A-Za-z0-9_+-]{32,}+",
-    ),
-    (
-        "[key]",  # Base64, which a `/` can split. OpenRouter's model names have no capitals.
+        "[key]",  # Long base64, before its parts. OpenRouter's model names have no capitals.
         r"(?<![A-Za-z0-9_+/-])(?=[a-z0-9_+/-]*+[A-Z])(?=[A-Z0-9_+/-]*+[a-z])"
         r"(?=[A-Za-z_+/-]*+[0-9])[A-Za-z0-9_+/-]{32,}+=*+",
     ),
+    (
+        "[key]",  # Anything else that is this long and mixes letters and digits.
+        r"(?<![A-Za-z0-9_+-])(?=[A-Za-z_+-]*+[0-9])(?=[0-9_+-]*+[A-Za-z])[A-Za-z0-9_+-]{32,}+",
+    ),
 )
 _COMPILED = tuple((mask, re.compile(pattern, re.DOTALL)) for mask, pattern in _MASKS)
+
+
+def show(*lines: str) -> None:
+    """Print lines on any terminal or file, without letting a text in them forge another one."""
+    # Redirected output may use an encoding that lacks a character of a path or reason.
+    # Without any output, `sys.stdout` is None and `print` does nothing.
+    encoding = getattr(sys.stdout, "encoding", "utf-8")
+    for line in lines:
+        print(printable(line).encode(encoding, "backslashreplace").decode(encoding), flush=True)
 
 
 def printable(text: str) -> str:

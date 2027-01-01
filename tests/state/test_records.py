@@ -12,6 +12,7 @@ from freelunch.ledger import ledger_path
 from freelunch.state import Event, Record, RunLog, StateError, open_run_log, state_path
 from tests.conftest import START, ControlledClock
 from tests.ledger.conftest import raw
+from tests.state.conftest import records_of
 from tests.worker import CRASH, exit_code, start_worker
 
 LATER = "2026-12-24T03:15:01.123456Z"
@@ -23,11 +24,6 @@ OUTCOME: dict[str, Any] = {"step": 1, "call_id": CALL_ID, "cost_micro_usd": 26}
 @pytest.fixture
 def ledger(tmp_path: Path) -> Path:
     return tmp_path / "main.db"
-
-
-def _records(ledger: Path) -> list[Record]:
-    with open_run_log(ledger, ControlledClock()) as log:
-        return log.records()
 
 
 def _change(ledger: Path, *statements: str) -> None:
@@ -67,7 +63,7 @@ def test_a_run_keeps_every_field_of_its_records(ledger: Path, clock: ControlledC
         log.add(Event.REJECTED, step=2, reason="call_limit", detail="too large")
         log.add(Event.END, reason="done")
         kept = log.records()
-    assert kept == _records(ledger)
+    assert kept == records_of(ledger)
     assert kept == [
         Record(1, 1, Event.START, START, 0),
         Record(
@@ -115,7 +111,7 @@ def test_the_next_run_continues_from_the_recorded_progress(
         log.start([])
         log.add(Event.END, reason="done")
         log.add(Event.END, next_item=0, reason="done")
-    assert [(record.run, record.next_item) for record in _records(ledger)] == [
+    assert [(record.run, record.next_item) for record in records_of(ledger)] == [
         (1, 0),
         (1, 3),
         (3, 3),
@@ -220,7 +216,7 @@ def test_a_record_that_cannot_be_saved_leaves_no_record_or_progress(
         assert log.next_item == 0
         assert len(log.records()) == 1
         log.add(Event.END, reason="done")  # The failed transaction is over.
-    assert [record.event for record in _records(ledger)] == [Event.START, Event.END]
+    assert [record.event for record in records_of(ledger)] == [Event.START, Event.END]
 
 
 @pytest.mark.parametrize(
@@ -289,7 +285,7 @@ def test_a_failed_commit_saves_neither_the_record_nor_the_progress(
         with pytest.raises(StateError, match="disk is full"):
             log.add(Event.ANSWERED, next_item=1, **OUTCOME)
         assert log.next_item == 0
-    assert [record.next_item for record in _records(ledger)] == [0]
+    assert [record.next_item for record in records_of(ledger)] == [0]
 
 
 def test_a_saved_record_survives_a_power_failure(ledger: Path, clock: ControlledClock) -> None:
@@ -418,7 +414,7 @@ def test_a_crash_while_the_file_is_created_leaves_a_new_log(
     assert _files(ledger).keys() == {"main.state.db", "main.state.db-journal"}
     with open_run_log(ledger, clock) as log:
         log.start([])
-    assert len(_records(ledger)) == 1
+    assert len(records_of(ledger)) == 1
 
 
 @pytest.mark.parametrize(
@@ -433,7 +429,7 @@ def test_an_interrupted_write_is_undone_or_finished(
         log.start([])
     assert exit_code(start_worker(crash, str(ledger))) == CRASH
     assert len(_files(ledger)) > 1
-    assert [record.next_item for record in _records(ledger)] == progress
+    assert [record.next_item for record in records_of(ledger)] == progress
     assert _files(ledger).keys() == {"main.state.db"}
 
 
@@ -443,6 +439,10 @@ def _not_a_database(ledger: Path) -> None:
 
 def _other_schema(ledger: Path) -> None:
     _change(ledger, "DROP TRIGGER records_no_update")
+
+
+def _no_tables(ledger: Path) -> None:
+    _change(ledger, "DROP TABLE records")
 
 
 def _other_database_with_a_wal(ledger: Path) -> None:
@@ -477,6 +477,7 @@ def _damaged_schema(ledger: Path) -> None:
         _not_a_database,
         _other_database_with_a_wal,
         _other_schema,
+        _no_tables,
         _damaged_rows,
         _damaged_text,
         _damaged_schema,
@@ -535,7 +536,7 @@ def test_an_empty_file_that_a_crash_left_becomes_a_new_log(
         ledger.with_name("main.state.db-journal").touch()
     with open_run_log(ledger, clock) as log:
         log.start([])
-    assert len(_records(ledger)) == 1
+    assert len(records_of(ledger)) == 1
 
 
 @pytest.mark.parametrize(
@@ -555,10 +556,10 @@ def test_an_empty_file_that_a_crash_left_becomes_a_new_log(
 def test_saved_records_never_change(ledger: Path, clock: ControlledClock, statement: str) -> None:
     with open_run_log(ledger, clock) as log:
         log.start([])
-    before = _records(ledger)
+    before = records_of(ledger)
     with pytest.raises(sqlite3.IntegrityError):
         _change(ledger, statement)
-    assert _records(ledger) == before
+    assert records_of(ledger) == before
 
 
 def test_the_file_has_its_own_name_beside_the_ledger() -> None:

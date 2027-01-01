@@ -1,6 +1,5 @@
-"""What every command shares: showing, asking, and keeping other commands out."""
+"""What every command shares: asking, and keeping other commands out."""
 
-import sys
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -8,7 +7,7 @@ from pathlib import Path
 
 from freelunch.clock import UtcClock
 from freelunch.ledger import utc_day
-from freelunch.state import hold_lock, printable
+from freelunch.state import hold_lock
 
 CHANGED = "what was shown has changed since; run the command again"
 
@@ -43,14 +42,6 @@ class Session:
             answer = ""
         if answer != "yes":
             raise RefusedError("nothing was written, because the answer was not yes")
-
-
-def show(*lines: str) -> None:
-    # Redirected output may use an encoding that lacks a character of a path or reason.
-    # Without any output, `sys.stdout` is None and `print` does nothing.
-    encoding = getattr(sys.stdout, "encoding", "utf-8")
-    for line in lines:
-        print(printable(line).encode(encoding, "backslashreplace").decode(encoding), flush=True)
 
 
 def only_shown(*names: str) -> RefusedError:

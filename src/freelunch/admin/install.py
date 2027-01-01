@@ -11,7 +11,6 @@ from freelunch.admin.console import (
     Session,
     admin_lock,
     only_shown,
-    show,
 )
 from freelunch.admin.lost import lost_lines
 from freelunch.admin.plans import control_lines
@@ -41,7 +40,7 @@ from freelunch.ledger import (
     unrecorded_path,
     utc_day,
 )
-from freelunch.state import run_lock
+from freelunch.state import run_lock, show
 
 STOPPED = "It is stopped and blocked. Next: "
 NEXT = f"{STOPPED}opening-spend, then resume and lift."

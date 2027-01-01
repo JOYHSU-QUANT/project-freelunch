@@ -14,7 +14,6 @@ from freelunch.admin.console import (
     admin_lock,
     admin_lock_path,
     only_shown,
-    show,
 )
 from freelunch.admin.inputs import parser
 from freelunch.admin.install import backup, create, replace_or_restore
@@ -31,7 +30,7 @@ from freelunch.ledger import (
     unrecorded_path,
     utc_day,
 )
-from freelunch.state import LockHeldError, printable, run_lock
+from freelunch.state import LockHeldError, printable, run_lock, show
 
 
 def on_terminal() -> bool:

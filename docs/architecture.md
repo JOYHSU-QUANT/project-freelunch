@@ -65,6 +65,7 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Remaining time | `budget` refuses a call whose full timeout does not fit in the remaining run time. |
 | Waiting for the ledger | It counts as run time, so `budget` checks the time again once it has locked the ledger. If it cannot lock it, the reason is `ledger_busy`, even if the time ran out meanwhile. |
 | Import test | `tests/test_imports.py` finds every module in `src/freelunch/` and checks its imports against this table. |
+| Agent names | It also fails if `agent` names anything with `gateway` or `limits`, uses a private attribute, or calls `getattr`, `setattr`, or `vars`, which could pass or change the step and time limits. |
 | New modules | A module missing from this table fails the import test. |
 | Dynamic imports | Code in `src/freelunch/` never uses `importlib`, `runpy`, `pkgutil`, `builtins`, `__import__`, `__builtins__`, `exec`, `eval`, `sys.modules`, or a bare `import freelunch`. |
 | Package root | `src/freelunch/__init__.py` imports no project module. |
@@ -119,12 +120,35 @@ flowchart TD
 An OS file lock releases on crash. Keep this order: it ensures recovery runs alone and no
 actual cost is pending.
 
+| Start | Rule |
+|---|---|
+| Command | A human runs `python -m freelunch <ledger name>` from the repo root. |
+| Wrong name | A missing ledger or an invalid name is refused before any file is created. |
+| Run log | Open it after taking the run lock and before recovery, so a damaged one prevents both. |
+| Time | The run's time starts only after recovery and the `start` record. |
+| Model | Phase 1 always uses the fake model, so it needs a test ledger. |
+| Shown | At the end, it prints the records of this run and why it ended. |
+| Exit status | It is 0 only if the agent's work is done, so a refused start, a limit, or any failure never looks like a success. |
+
 | Recovery | Rule |
 |---|---|
 | Who | `budget` settles the open calls, and only the start of a run asks it to, while it holds the run lock. |
 | Transaction | It checks the stop, block, and unrecorded costs and settles every open call in one transaction. |
 | Refusal | It gives the same [reasons](#rejection-reasons) as a call, and settles nothing. |
 | Record | Each settlement stores that the run ended before the call was settled. |
+
+## The agent's work
+
+In Phase 1 the work is a fixed list of model calls in `agent`, each with the decision behind it.
+
+| After a step | Progress | The run |
+|---|---|---|
+| The model answered | Next item | Goes on |
+| The call was refused with `call_limit` | Next item, because the same call would be refused again | Goes on |
+| The call or step was refused for any other reason | Same item | Ends with that reason |
+| The call failed | Same item, which only the next run asks again, because repeating it at once could cost money each time | Ends with `call_failed` |
+| The settlement failed | As for the answer or error of the call | Ends with `settlement_failed` |
+| No item is left | Unchanged, so a later run does nothing | Ends with `done` and uses no step |
 
 ## One call
 
@@ -222,8 +246,8 @@ write that fails later, such as on a full disk, still gives `unreadable_ledger` 
 | Progress | Every record holds the number of the work item the agent does next, starting at 0, so a record and the progress it makes are saved together or not at all. The latest record is the current progress. |
 | Durability | Each record is on disk before the run goes on, with the same SQLite settings as the ledger. |
 | Failure | Any error in opening, reading, or writing the file is one typed error, after which the run makes no further model call and exits with an error. |
-| Startup order | Open the file before recovery, which settles each open call only once, and write `start` with what it settled right after it. A refused start writes no record. |
-| Missing or damaged file | A missing or empty file starts at item 0. A damaged file, or one with another schema, is refused and left as it is, so a human must move it away, together with a `-journal` or `-wal` file beside it, to start over. |
+| Start | Write `start` right after [recovery](#starting-a-run), with the calls it settled, because it settles each one only once. A refused start writes no record. |
+| Missing or damaged file | A missing or empty file starts at item 0. A damaged file, or one with another schema or no tables, is refused and left as it is, so a human must move it away, together with a `-journal` or `-wal` file beside it, to start over. |
 | Interrupted write | Finish or undo it first in a temporary copy, because SQLite then deletes the `-journal` or `-wal` file, even of a damaged file. Refuse such a file if its data is missing or empty, unless the write was the one that created the file. |
 | Required fields | The database refuses a record without the step, reason, call ID, or cost that the table below lists for it. |
 | Ledger commands | `admin` never creates, archives, backs up, or restores this file, because it holds no money. Progress continues after the ledger is replaced or restored. |

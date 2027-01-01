@@ -2,7 +2,7 @@
 
 from freelunch.state.locks import LockHeldError, hold_lock, run_lock
 from freelunch.state.records import Event, Record, RunLog, StateError, open_run_log, state_path
-from freelunch.state.text import KEPT_CHARACTERS, kept_text, printable
+from freelunch.state.text import KEPT_CHARACTERS, kept_text, printable, show
 
 __all__ = [
     "KEPT_CHARACTERS",
@@ -16,5 +16,6 @@ __all__ = [
     "open_run_log",
     "printable",
     "run_lock",
+    "show",
     "state_path",
 ]
