@@ -125,17 +125,18 @@ One choice is still open: PR 10 proposes the model of decision 10, and the proje
 | Which runs | Every run with a real provider, because a fake model has no usage to read. |
 | When | After recovery and the `start` record, and before the agent starts. |
 | Who | `budget` reads the usage through `llm`, totals the ledger, and appends the block. |
-| Provider total | The current key's `usage_monthly`, which OpenRouter counts by [UTC month](https://openrouter.ai/docs/api-reference/limits), plus the recorded final usage of each key replaced this month. |
+| Provider total | The current key's `usage_monthly`, which OpenRouter counts by [UTC month](https://openrouter.ai/docs/api-reference/limits), plus the recorded final usage of each other key replaced this month. |
 | Rounding | Read it as `Decimal` and round the sum down to whole micro-USD, which is the figure shown to the human. |
 | Ledger total | What the ledger [counts for opening spend](../ledger.md#create-or-restore): earlier opening spend, open reservations, and settled calls after correction. |
-| Month boundary | For the whole month, also count calls reserved in the last 10 minutes of the previous one, which the provider may count in the new one. |
+| Month boundary | Until the new month has its own opening spend, also count calls reserved in the last 10 minutes of the previous one, which the provider may count in the new one. |
 | Provider above ledger | Append a block with both totals and the provider's total of the day, and end the run with the reason `usage_mismatch`. |
 | No tolerance | The ledger rounds every cost up, so rounding can never put it below the provider. |
 | Provider below ledger | Continue, because the ledger counts unknown costs at their reservations and the provider's count can lag. |
 | Usage cannot be read | End the run with the reason `usage_unreadable`, without a block. |
 | Start of a month | End the run the same way in the first 10 minutes of a UTC month, or if the month changes during the comparison, because the provider may still show the old month. |
-| After a mismatch | A human finds the cause, then stops, enters opening spend with the provider's month and day totals of every key used this month, resumes, and lifts. |
-| Boundary calls in opening spend | `admin` lists them, so the human leaves out of the totals what the previous month already counts. |
+| After a mismatch | A human finds the cause, then stops, enters opening spend with the provider's totals, resumes, and lifts. |
+| Totals for opening spend | Always enter the full month and day totals of every key used this month, as OpenRouter lists them, disabled ones included. |
+| Boundary calls in those totals | They can then count in both months, which is accepted because it only makes the limits stricter. |
 | Mismatch of an earlier month | A human enters what that month lacks as an other cost. |
 | End of a month | Before a month is judged, a human compares its final total at OpenRouter with the ledger, because the key's usage starts again at zero. |
 
@@ -150,9 +151,10 @@ One choice is still open: PR 10 proposes the model of decision 10, and the proje
 | Possibly leaked | Treat a key that may have leaked as leaked. |
 | Key of a call | Each reservation stores a fingerprint of its key, the start of the key's SHA-256, which does not reveal the key. |
 | Changed key | A run whose key differs from that of the latest reservation is refused until the old key's final usage is recorded. |
-| Replaced key | With the old key disabled and the run lock held, so no call is in flight, a human records its final usage of this UTC month and day with an `admin` command. |
+| Replaced key | With the old key disabled and the locks of the ledger and its mark held, so no call is in flight, a human records its final usage of this UTC month and day with an `admin` command. |
 | Wrong record | The latest record for a fingerprint counts, so recording again corrects it. |
-| Replaced or restored ledger | `admin` lists the lost records of replaced keys, and the human enters them again before opening spend. |
+| Replaced or restored ledger | `admin` lists the lost records of replaced keys if it can read the old ledger, and the human enters them again before opening spend. |
+| Check at opening spend | For a `live` or `dev` ledger, `admin` shows the replaced keys recorded for this month before the human types `yes`, and says to record any that is missing. |
 | Order after a leak | Disable the key without deleting it, stop, read its final usage at OpenRouter, record it, store the new key, and then resume. |
 | One run for each key | A run with a real provider also holds a lock for its mark, so two ledgers never use one key at once. |
 | Address | The key is sent only to one fixed HTTPS address, which only tests can replace, through a Python parameter. |
@@ -191,7 +193,8 @@ One choice is still open: PR 10 proposes the model of decision 10, and the proje
 | Accepted names | Each approved model lists the exact names that its answers may carry. |
 | Block | It is written in the same transaction as the settlement. |
 | Settlement fails | The unrecorded cost says that a block is needed, and a repair adds it. |
-| Settled by hand | The error or the damaged line's message says that a block is needed, and `admin settle` can add it in the same transaction. |
+| Settled by hand | The error that ends the run says that a block is needed, and `admin settle` can add it in the same transaction. |
+| Damaged line | Its message tells the human to check at OpenRouter which model answered, because the line cannot say whether a block is needed. |
 
 | Why a run ends | Rule |
 |---|---|
@@ -277,7 +280,7 @@ Each PR updates the rules that it changes, besides those of its decisions.
 | 4 | Marks | A `live` or `dev` ledger refuses the fake model, and a `test` ledger refuses a real provider. |
 | 4 | Live ledgers | `admin create` makes ledgers marked `live` and `dev`. |
 | 4 | Unreadable live ledgers | `admin replace` and `admin restore` accept `--mark live` and `--mark dev` for an old ledger that cannot be read. |
-| 4 | Replaced key | `admin` records the old key's final usage only under the run lock, the latest record for a key counts, and it changes no spending total. |
+| 4 | Replaced key | `admin` records the old key's final usage only under the locks of the ledger and its mark, the latest record for a key counts, and it changes no spending total. |
 | 4 | Lost key records | `admin replace` and `admin restore` list the records of replaced keys that the new ledger lacks. |
 | 5 | Imports | A test in a new process imports `agent` and finds neither `ledger`, `llm`, nor `sqlite3` loaded. |
 | 5 | Trusted records | `agent` has no way to write a record, a cost, or progress. |
@@ -306,10 +309,12 @@ Each PR updates the rules that it changes, besides those of its decisions.
 | 8 | Other model | An answer from a model that the request did not name settles, counts as failed, and blocks, also after a failed settlement and its repair. |
 | 8 | Key | Each rule on choosing, sending, and exposing the key has a test with a made-up key. |
 | 8 | Fake and real models | A `live` or `dev` ledger rejects a fake model's name, and a `test` ledger a real one's, before anything is sent. |
+| 8 | Stand-in model | Tests give `budget` a made-up approved model through a Python parameter, because PR 10 approves the first real one. |
 | 8 | One run for each key | A second run with the same mark is refused while the first one is active, also with another ledger. |
 | 8 | Overspending | Calls through the whole path, container included, cannot pass the call, day, or month limit of a `live` or `dev` ledger. |
 | 9 | Comparison | Totals that are equal, above, below, and unreadable, a replaced key, and each month-boundary rule follow decisions 1 and 12. |
-| 9 | Changed key | A run with another key is refused until the old one's usage is recorded, also after `admin replace` and the records entered again. |
+| 9 | Changed key | A run whose key differs from that of the latest reservation is refused until the old key's usage is recorded. |
+| 9 | Keys after a replacement | After `admin replace`, also of an unreadable ledger, opening spend shows the recorded keys and the reminder, and the comparison counts the records entered again. |
 | 9 | Recovered calls | A run that ends at the comparison still has the calls it recovered in its records. |
 | 9 | Limits at OpenRouter | A key whose limit or reset period differs from the expected one ends the run with `key_refused`. |
 | 10 | Real isolation | The container tests pass without a skip on the machine that will hold the key, before the key is stored there. |
