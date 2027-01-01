@@ -285,16 +285,17 @@ def test_a_ledger_archived_with_the_journal_of_a_write_that_changed_nothing_can_
     assert human.run(*_restore(ARCHIVE)) == 0
 
 
+@pytest.mark.parametrize("command", [REPLACE, _restore()], ids=["replace", "restore"])
 def test_a_cost_file_that_opening_spend_could_not_read_is_not_archived(
-    path: Path, human: Human, capsys: pytest.CaptureFixture[str]
+    backed_up: Path, human: Human, capsys: pytest.CaptureFixture[str], command: tuple[str, ...]
 ) -> None:
-    path.with_name("main.db.unrecorded").mkdir()
-    assert human.run(*REPLACE) == 1
+    backed_up.with_name("main.db.unrecorded").mkdir()
+    assert human.run(*command) == 1
     assert human.prompts == 0
     error = capsys.readouterr().err
     assert "not a regular file; note the costs in it, move it away and keep it" in error
     assert "but use settle for a call that is open in the ledger" in error
-    assert _files() == ["main.db", "main.db.unrecorded"]
+    assert _files() == ["main.db", BACKUP, "main.db.unrecorded"]
 
 
 def test_a_clock_behind_the_old_ledger_warns_before_a_replacement(
@@ -495,20 +496,25 @@ def test_a_companion_of_the_prepared_ledger_refuses_before_anything_is_moved(pat
     assert path.read_bytes() == before
 
 
+@pytest.mark.parametrize("command", [REPLACE, _restore()], ids=["replace", "restore"])
 @pytest.mark.parametrize("suffix", ["", "-journal", "-wal", "-shm"])
 def test_a_file_that_appears_at_a_final_name_refuses_the_install(
-    path: Path, human: Human, capsys: pytest.CaptureFixture[str], suffix: str
+    backed_up: Path,
+    human: Human,
+    capsys: pytest.CaptureFixture[str],
+    suffix: str,
+    command: tuple[str, ...],
 ) -> None:
-    appeared = path.with_name(f"main.db{suffix}")
+    appeared = backed_up.with_name(f"main.db{suffix}")
 
     def move(source: Path, target: Path) -> None:
         os.rename(source, target)
-        if source == path:
+        if source == backed_up:
             appeared.write_bytes(b"left by a crash")
 
-    assert human.run(*REPLACE, rename=move) == 1
+    assert human.run(*command, rename=move) == 1
     assert appeared.read_bytes() == b"left by a crash"
-    assert path.exists() == (suffix == "")
+    assert backed_up.exists() == (suffix == "")
     error = capsys.readouterr().err
     assert "already exist" in error
     assert "run the command again, which keeps the files archived so far" in error
@@ -717,6 +723,19 @@ def test_a_restore_installs_the_history_of_the_backup(
     assert f"Restore from {BACKUP}: test, created {START}" in output
     assert "WARNING" not in output  # The backup and the old ledger are the same.
     assert "Restored. It is stopped and blocked." in output
+
+
+def test_a_restore_shows_the_facts_of_the_backup_and_the_old_ledger_before_it_asks(
+    backed_up: Path, human: Human, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open_ledger(backed_up, human.clock) as ledger, ledger.write() as writer:
+        writer.stop("later")
+    human.answer = "no"
+    assert human.run(*_restore()) == 1
+    assert human.prompts == 1
+    shown = capsys.readouterr().out.splitlines()
+    assert f"Restore from {BACKUP}: test, created {START}, latest entry {START}, 3 entries" in shown
+    assert f"Old ledger: test, created {START}, latest entry {LATER}, 4 entries" in shown
 
 
 def test_a_restore_warns_about_each_difference_from_the_old_ledger(
