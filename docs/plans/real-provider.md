@@ -11,7 +11,7 @@ Phase 1 and Phase 2 of the [roadmap](../../README.md#roadmap).
 | Area | Acceptance |
 |---|---|
 | Isolation | The agent runs in its own process and meets every [isolation prerequisite](#isolation-prerequisites). |
-| Recovery | After an interruption at any point, the run log names the call, and the ledger shows whether it was reserved and what it cost. |
+| Recovery | After an interruption at any point, the run log names the call and says what is known about it. |
 | Provider | An approved OpenRouter model answers a call that is reserved, settled at the reported cost, and logged. |
 | Comparison | A run is refused when OpenRouter reports more spending than the ledger. |
 | Overspending | Before the first paid call, tests against a local stand-in provider show that no limit can be passed. |
@@ -46,17 +46,21 @@ sequenceDiagram
     participant B as Budget and ledger
     participant M as OpenRouter
 
-    A->>S: Work ID, decision, and request
-    S->>S: Check step, time, and work ID
-    S->>S: Record the request with a new call ID
-    S->>B: Call with this call ID
-    B->>B: Check limits and reserve
-    B->>M: Send once with a timeout
-    M-->>B: Answer, cost, and provider ID
-    B->>B: Settle
-    B-->>S: Outcome
-    S->>S: Record the outcome and progress
-    S-->>A: Outcome
+    A->>S: Every work ID with its request hash
+    S->>S: Check all of them against the run log
+    loop Until no work is left or the run must end
+        S-->>A: Next work ID
+        A->>S: Decision and request
+        S->>S: Check step, time, and hash, then record it with a new call ID
+        S->>B: Call with this call ID
+        B->>B: Check limits and reserve
+        B->>M: Send once with a timeout
+        M-->>B: Answer, cost, and provider ID
+        B->>B: Settle
+        B-->>S: Outcome
+        S->>S: Record the outcome and progress
+        S-->>A: Outcome
+    end
 ```
 
 ### Module changes
@@ -64,11 +68,14 @@ sequenceDiagram
 | Module | Change | May import |
 |---|---|---|
 | `protocol` (new) | Request and outcome types, and the messages between the two processes | — |
-| `supervisor` (new) | Starts and ends the agent process, applies step and time limits, and writes every run record | `budget`, `protocol`, `state` |
+| `supervisor` (new) | Starts and ends the agent process, picks the next work item, and writes every run record | `budget`, `protocol`, `state` |
 | `agent` | Decides only, and no longer writes records or reads state | `protocol` |
-| `budget` | Takes the call ID from its caller and uses the types of `protocol` | `ledger`, `llm`, `protocol` |
+| `budget` | Uses the types of `protocol`, takes the call ID from its caller, keeps the step and time limits, and makes the comparison | `ledger`, `llm`, `protocol` |
 | `llm` | Adds the OpenRouter client and reading the key's usage | — |
-| `ledger` | Splits `store.py`, and stores the provider's ID of a call | — |
+| `ledger` | Splits `store.py`, and adds the fields, marks, and entry of version 2 | — |
+| `state` | Adds the work ID, the request hash, and the call ID of a request | — |
+| `admin` | Splits `plans.py`, and adds live and development ledgers and replaced keys | `ledger`, `state` |
+| `__main__` | Chooses the model client, reads the key, and starts the supervisor | All except `admin` |
 
 ### Isolation prerequisites
 
@@ -76,14 +83,16 @@ Each row is a [prerequisite for a real API key](../architecture.md#process-isola
 
 | Prerequisite | Met by | PR |
 |---|---|---|
-| Gateway in a separate process | The supervisor process holds `budget` | 5 |
-| Step and time limits outside the agent process | The supervisor counts steps, and ends the agent process when its time is up | 5 |
-| No access to the key | The agent process starts without the key in its environment, files, or messages | 6 |
-| No write access to the ledger and code | The agent process sees neither `data/` nor a writable copy of the code | 6 |
-| No way to run `freelunch.admin` | The code that the agent process can see does not contain `admin` | 6 |
-| No access to `data/` | The agent process does not see the folder | 6 |
-| Comparison with the provider's usage records | The [comparison](#decision-details) at the start of every run | 8 |
-| Overspending is blocked | Tests of the whole path against the local stand-in provider | 7 |
+| Gateway in a separate process | The supervisor process holds `budget` | 6 |
+| Step and time limits outside the agent process | The supervisor applies them, and ends the agent process when its time is up | 6 |
+| No access to the key | The agent process starts without the key in its environment, files, or messages | 7 |
+| No write access to the ledger and code | The agent process sees neither `data/` nor a writable copy of the code | 7 |
+| No way to run `freelunch.admin` | The code that the agent process can see does not contain `admin` | 7 |
+| No access to `data/` | The agent process does not see the folder | 7 |
+| Overspending is blocked | Tests of the whole path against the local stand-in provider | 8 |
+| Comparison with the provider's usage records | The [comparison](#decision-details) at the start of every run | 9 |
+
+No real key is created or stored on the machine until PRs 7 to 9 are merged.
 
 ## Decisions
 
@@ -92,143 +101,213 @@ rules documents, which take precedence from then on.
 
 | # | Question | Decision | PR |
 |---|---|---|---|
-| 1 | How usage is compared, and the response to a mismatch | At the start of every run, compare the month's totals, and block if OpenRouter reports more than the ledger | 8 |
-| 2 | Response to a leaked key | Disable the key at OpenRouter first, then stop the agent, compare usage, and replace the key | 7 |
-| 3 | How prompt changes are reviewed and tested | Keep prompts in the repo, change them only by PR, and log the prompt's SHA-256 with each request | 4 |
-| 4 | How each isolation prerequisite is met | Run the agent in a container without a network or mounted folders | 6 |
-| 5 | Whether the development key counts toward the allowance | No: it has its own key, its own ledger, and a monthly limit of US$2 set at OpenRouter | 7 |
-| 6 | What happens when a model that the request did not name answers | Settle the reported cost, treat the call as failed, and block | 7 |
-| 7 | Whether a settlement stores the provider's ID | Yes, in a field of its own | 3 |
-| 8 | How a run shows that its last call cost more than its reservation | End the run with the reason `blocked` and an error status, also when no work is left | 4 |
-| 9 | How progress identifies a work item | By a fixed text ID, with the SHA-256 of its request | 4 |
-| 10 | Which model is approved first | One inexpensive model, with its price confirmed in the PR that approves it | 9 |
+| 1 | How usage is compared, and the response to a mismatch | At the start of every run, compare the month's totals, and block if OpenRouter reports more than the ledger | 9 |
+| 2 | Response to a leaked key | Disable the key at OpenRouter first, then stop the agent, compare usage, and replace the key | 8 |
+| 3 | How prompt changes are reviewed and tested | Keep prompts in the repo, change them only by PR, and log the prompt's SHA-256 with each request | 5 |
+| 4 | How each isolation prerequisite is met | Run the agent in a container without a network or mounted folders | 7 |
+| 5 | Whether the development key counts toward the allowance | No: it has its own key, its own kind of ledger, and a limit of US$2 a month | 8 |
+| 6 | What happens when a model that the request did not name answers | Settle the reported cost, treat the call as failed, and block | 8 |
+| 7 | Whether a settlement stores the provider's ID | Yes, in a field of its own | 4 |
+| 8 | How a run shows that its last call cost more than its reservation | End the run with the reason `blocked` and an error status, also when no work is left | 5 |
+| 9 | How progress identifies a work item | By a fixed text ID, with the SHA-256 of its request | 5 |
+| 10 | Which model is approved first | One inexpensive model, with its price confirmed in the PR that approves it | 10 |
+| 11 | How a development ledger differs from the live one | By a third mark, `dev`, from which trusted code also chooses the key | 4 |
+| 12 | How the comparison works after a key is replaced | The ledger records the old key's final usage of the month, which counts together with the new key's | 4 |
+| 13 | How often failed or unknown work is asked again | At most three calls for one work ID, and then a human must act | 5 |
 
-One choice is still open: PR 9 proposes the model of decision 10, and the project owner decides.
+One choice is still open: PR 10 proposes the model of decision 10, and the project owner decides.
 
 ### Decision details
 
 | Comparison (1) | Rule |
 |---|---|
-| Source | The key's own `usage_monthly`, which OpenRouter counts by [UTC month](https://openrouter.ai/docs/api-reference/limits). |
-| When | After recovery and before the agent starts. |
-| Provider above ledger | Append a block with both totals, and refuse the run. |
-| No tolerance | The ledger rounds every cost up, so it can never be below the provider by rounding. |
-| Month boundary | Also count calls reserved in the last 120 seconds of the previous month, which the provider may count in the new one. |
+| Which runs | Every run with a real provider, because a fake model has no usage to read. |
+| When | After recovery and the `start` record, and before the agent starts. |
+| Who | `budget` reads the usage through `llm`, totals the ledger, and appends the block. |
+| Provider total | The current key's `usage_monthly`, which OpenRouter counts by [UTC month](https://openrouter.ai/docs/api-reference/limits), plus the recorded final usage of each key replaced this month. |
+| Rounding | Read it as `Decimal` and round the sum down to whole micro-USD, which is the figure shown to the human. |
+| Ledger total | What the ledger [counts for opening spend](../ledger.md#create-or-restore): earlier opening spend, open reservations, and settled calls after correction. |
+| Month boundary | For the whole month, also count calls reserved in the last 120 seconds of the previous one, which the provider may count in the new one. |
+| Provider above ledger | Append a block with both totals, and end the run with the reason `usage_mismatch`. |
+| No tolerance | The ledger rounds every cost up, so rounding can never put it below the provider. |
 | Provider below ledger | Continue, because the ledger counts unknown costs at their reservations and the provider's count can lag. |
-| Usage cannot be read | Refuse the run. |
-| After a mismatch | A human finds the cause, then stops, enters opening spend with the provider's totals, resumes, and lifts. |
+| Usage cannot be read | End the run with the reason `usage_unreadable`, without a block. |
+| Start of a month | End the run the same way in the first 10 minutes of a UTC month, or if the month changes during the comparison, because the provider may still show the old month. |
+| After a mismatch | A human finds the cause, then stops, enters opening spend with the provider total, resumes, and lifts. |
+| Mismatch of an earlier month | A human enters what that month lacks as an other cost. |
+| End of a month | Before a month is judged, a human compares its final total at OpenRouter with the ledger, because the key's usage starts again at zero. |
 
-| Keys (2, 5) | Rule |
+| Keys (2, 5, 11, 12) | Rule |
 |---|---|
-| Backstop | The live key has a monthly limit of US$10 at OpenRouter, apart from the limits in `budget`. |
-| Separate keys | Development uses another key and a ledger named `dev`, which does not count toward the experiment. |
+| Two keys | The live key and the development key have separate fields in `.env`. |
+| Choosing the key | Trusted code takes the key that belongs to the ledger's mark, and a missing one refuses the run. |
+| Development ledger | It follows the same rules as a live ledger but is marked `dev` and is not part of the experiment. |
+| Limits in code | `budget` allows a `dev` ledger US$2 a month, with the same daily and per-call limits as the live one. |
+| Limits at OpenRouter | The live key has a monthly limit of US$10 and the development key one of US$2, and a run is refused if OpenRouter reports another limit or reset period. |
+| Development costs | They are not operating costs, and are published apart from them with the results. |
 | Possibly leaked | Treat a key that may have leaked as leaked. |
-| Replaced key | A human compares the old key's usage once more, because a new key starts at zero. |
-| Shown to the public | Publish the development spending with the results, apart from operating costs. |
+| Replaced key | While the agent is stopped, a human records the old key's final usage of this UTC month with an `admin` command. |
+| Address | The key is sent only to one fixed HTTPS address, which only tests can replace, through a Python parameter. |
+| Redirects | The client refuses them. |
+| Exposure | The key never appears in a command argument, a child process's environment, a log, a record, or an error, also when it is malformed. |
 
 | Agent process (4) | Rule |
 |---|---|
-| Container | It has no network, no mounted folder, a read-only file system, and a user without privileges. |
-| Content | Its image holds only `agent`, `protocol`, and `clock`. |
+| Container | It has no network, no mounted folder, a read-only file system, a user without privileges, and limits on memory, processor time, and processes. |
+| Content | Its image holds only `agent`, `protocol`, and `clock`, and is built from a list of allowed files. |
+| Start | Protected code holds the start options and names the image by its digest. |
 | Channel | It talks to the supervisor only through its standard input and output. |
+| Other output | The container keeps no log, because it would hold whole prompts, and the supervisor discards standard error. |
 | Messages | The supervisor limits the size of each message and checks every field, and any other message ends the run. |
-| Fake model | A run with the fake model may use a plain child process, so the demo needs no container. |
+| Refusals | The agent gets only the typed reason, because the detail can hold a local path. |
 | Real model | A run with a real provider is refused without the container. |
+| Fake model | It may use a plain child process with an empty environment, but only on a machine without `.env` or a key field. |
+| Agent ends during a call | The supervisor waits for the call, settles and records it, counts an answered item as finished, and then ends the run. |
+| Supervisor ends during a call | The agent process ends too, and the next run recovers the call. |
 
-| Work items (9) | Rule |
+| Work items (9, 13) | Rule |
 |---|---|
-| ID | It never changes and is never used for other work, so items can be added or moved. |
-| Changed request | A finished or interrupted item whose request has another SHA-256 refuses the run, because changed work needs a new ID. |
+| ID | It never changes and is never used for other work, so items can be added, moved, or removed. |
+| Hash | It covers the prompt, the models, and the maximum output tokens, but not the price. |
+| Changed request | An ID with a `request` record and another hash refuses the run before any call, whatever became of that request. |
+| Way out | The error names the ID, and a human restores the request or removes the item and gives the work a new ID. |
+| Who decides | The supervisor picks the next item and alone decides that the work is `done`. |
+| Attempts | Calls that failed or whose outcome is unknown count, but not one that was provably never sent. |
+| After three attempts | The run ends with the reason `attempt_limit` until a human gives the work a new ID. |
 | Call ID | The request record holds it before the call is reserved. |
+
+| Another model (6) | Rule |
+|---|---|
+| Accepted names | Each approved model lists the exact names that its answers may carry. |
+| Block | It is written in the same transaction as the settlement. |
+| Settlement fails | The unrecorded cost says that a block is needed, and a repair adds it. |
+
+| Why a run ends | Rule |
+|---|---|
+| Several reasons | `settlement_failed` comes before `blocked`, and `blocked` before `call_failed`. |
+| New reasons | `usage_mismatch`, `usage_unreadable`, `attempt_limit`, `bad_message`, and `agent_failed` for an agent that ends too early. |
+| Status | Only `done` ends with status 0. |
 
 | After an interruption, the ledger has | Meaning | The next run |
 |---|---|---|
 | No reservation for the call | It was never sent | Asks again |
+| No reservation, but a later create or restore entry | Unknown, because the old ledger may have had it | Logs it as unknown without a cost, then asks again |
 | An open reservation | It may have been sent | Settles it at the reservation and logs it as unknown, then asks again as a new call |
-| A settlement | It was sent, and its answer is lost | Logs it as unknown with its cost, then asks again as a new call |
+| An open reservation and an unrecorded cost | It was sent, and its settlement failed | Is refused until `admin repair`, and then follows the next row |
+| A settlement | It was sent and its answer is lost, unless it settled at zero because it was never sent | Logs it with its cost, then asks again as a new call |
 
-Asking again can cost the same work twice, up to US$0.10 each time. The
+Asking again can cost the same work up to three times, up to US$0.10 each time. The
 [experiment rules](../experiment-rules.md#3-how-the-agent-operates) already allow this for model calls
 but not for external actions, which Phase 2 adds.
 
 ## PR plan
 
-PRs 1 to 8 make no paid call. PR 9 makes the first ones, and only after the owner approves their
+PRs 1 to 9 make no paid call. PR 10 makes the first ones, and only after the owner approves their
 estimated cost.
 
 ```mermaid
 flowchart LR
-    P1["1 · Split store"] --> P3["3 · Ledger version 2"]
-    P2["2 · Protocol types"] --> P4["4 · Records and work IDs"]
-    P3 --> P4
-    P4 --> P5["5 · Two processes"]
-    P5 --> P6["6 · Isolation"]
-    P3 --> P7["7 · OpenRouter client"]
-    P6 --> P8["8 · Comparison"]
-    P7 --> P8
-    P8 --> P9["9 · First paid calls"]
+    P1["1 · Split store"] --> P4["4 · Ledger version 2"]
+    P2["2 · Tidy admin"] --> P4
+    P3["3 · Protocol types"] --> P5["5 · Records and work IDs"]
+    P4 --> P5
+    P5 --> P6["6 · Two processes"]
+    P6 --> P7["7 · Isolation"]
+    P7 --> P8["8 · OpenRouter client"]
+    P8 --> P9["9 · Comparison"]
+    P9 --> P10["10 · First paid calls"]
 ```
 
 | PR | Deliverable |
 |---|---|
 | 1 | `ledger/store.py` split into data types, reading and writing entries, and opening and checking files, with no change in behavior |
-| 2 | `protocol`, so that importing `agent` no longer loads `ledger`, `llm`, or SQLite |
-| 3 | Ledger schema version 2 with the provider's ID of a call, and live ledgers through `admin` |
-| 4 | Run records written outside `agent`, with the call ID before the call, work IDs, and stricter masking |
-| 5 | The agent in its own process, with step and time limits applied by the supervisor |
-| 6 | The container for the agent process |
-| 7 | The OpenRouter client and key handling, tested only against a local stand-in provider |
-| 8 | The comparison with OpenRouter's usage at the start of a run |
-| 9 | The first approved model, and the first paid calls with the development key and then the live key |
+| 2 | `admin/plans.py` split, with its shared display functions in their own file, structured values compared after a confirmation, and one function for whether an entry handled an unrecorded-cost line |
+| 3 | The request and outcome types in `protocol` |
+| 4 | Ledger schema version 2 with the provider's ID of a call, the `dev` mark, and replaced keys, and live and development ledgers through `admin` |
+| 5 | `supervisor`, still in one process, which picks the work and writes the run records, with call IDs, work IDs, and stricter masking |
+| 6 | The agent in its own process, with the step and time limits applied outside it |
+| 7 | The container for the agent process |
+| 8 | The OpenRouter client, choosing and reading the key, and the limits for `dev`, tested only against a local stand-in provider |
+| 9 | The comparison with OpenRouter's usage at the start of a run |
+| 10 | The first approved model and its work items, and the first paid calls with the development key and then the live key |
+
+### Rules that change
+
+Each PR updates the rules that it changes, besides those of its decisions.
+
+| PR | Document | Change |
+|---|---|---|
+| 3, 5, 6 | [Architecture](../architecture.md) | Modules and their boundaries, who owns the call types, who reads the allowance, and who writes the run log |
+| 4 | [Ledger](../ledger.md) | Marks, the new entry, the fields of an unrecorded cost, and that version 1 is refused and never upgraded |
+| 5 | [Testing](../testing.md) | 100% coverage for `supervisor`, also in `tools/check_coverage.py` |
+| 6 | [Testing](../testing.md) | How tests start and guard an agent process that talks over standard input and output |
+| 7 | [Testing](../testing.md) | An allowed skip of the container tests in CI on Windows, which cannot run the container |
+| 7 | [Architecture](../architecture.md#protected-paths) | The image definition and start options as protected paths |
+| 8 | [Testing](../testing.md) | A local stand-in provider for tests of the OpenRouter client |
+| 8 | [Experiment rules](../experiment-rules.md) | The development limit, and development costs apart from operating costs |
 
 ### PR acceptance
 
 | PR | Check | Passes when |
 |---|---|---|
-| 1–8 | Checks | The [architecture checks](../architecture.md#dependencies-and-checks) pass, and `supervisor` has 100% coverage like the money modules. |
+| 1–10 | Checks | The [architecture checks](../architecture.md#dependencies-and-checks) pass. |
 | 1 | No change | Existing tests pass with only their imports changed, and the ledger schema is the same. |
-| 2 | Imports | A test in a new process imports `agent` and finds neither `ledger`, `llm`, nor `sqlite3` loaded. |
-| 3 | Provider ID | A settlement stores the provider's ID or none, and an unrecorded cost keeps it through a repair. |
-| 3 | Old ledgers | A version 1 ledger is refused, which affects only test ledgers. |
-| 3 | Live ledgers | `admin create` makes a ledger marked `live`, which refuses the fake model. |
-| 3 | Unreadable live ledgers | `admin replace` and `admin restore` accept `--mark live` for an old ledger that cannot be read. |
-| 4 | Trusted records | `agent` has no way to write a record, a cost, or progress. |
-| 4 | Interruptions | A test ends the process before the reservation, before the settlement, and before the answer is recorded, and each time the next run logs the right meaning and call ID. |
-| 4 | Work IDs | Adding or moving items keeps the progress, and a changed request under an old ID is refused. |
-| 4 | Overrun | A run whose last call costs more than its reservation ends with `blocked` and an error status. |
-| 4 | Secrets in Markdown | The run log masks `x` in `**Password:** x`, `**Password**: x`, `` `password`: x ``, and `` `password`: `x` ``. |
-| 4 | Printed records | Text from a model cannot look like another field of a printed record. |
-| 5 | Limits | An agent that never answers, or asks for more steps than allowed, is ended by the supervisor. |
-| 5 | Bad messages | A message that is too long, damaged, or out of order ends the run without a model call. |
-| 5 | Crash | When either process ends, the other one ends too, and no cost is lost. |
-| 6 | Isolation | Code run as the agent cannot reach a network, `data/`, the key, or `freelunch.admin`, and cannot write its own code. |
-| 6 | Required | A real provider without the container is refused before the key is read. |
-| 7 | Request | It names the approved models, the maximum output tokens, and the approved price as `max_price`, allows only providers that do not collect data, and is sent once. |
-| 7 | Whole timeout | The timeout covers the whole call, also when a provider sends one byte at a time. |
-| 7 | Errors | Each [error](../architecture.md#errors) settles as required, including an error inside a response with status 200. |
-| 7 | Cost | The reported cost is read as `Decimal`, and never as `float`. |
-| 7 | Other model | An answer from a model that the request did not name follows decision 6. |
-| 7 | Key | No log, record, error, or message to the agent holds the key. |
-| 7 | Overspending | Calls through the whole path cannot pass the call, day, or month limit. |
-| 8 | Comparison | Totals that are equal, above, below, and unreadable, and a call at the month boundary, each follow decision 1. |
-| 9 | Approval | The PR confirms the model's list price, that the [input token bound](../architecture.md#requests) holds, and that it charges for nothing but tokens. |
-| 9 | Paid calls | The owner approved an estimate of at most three calls and US$0.30 before they were made. |
-| 9 | Result | The ledger, the run log, and OpenRouter agree on the cost of each paid call. |
+| 2 | Confirmation | A plan whose amount, target, or entry changed after it was shown is refused, even if its text is the same. |
+| 2 | Same output | Every `admin` command shows and writes what it did before. |
+| 3 | Types | `agent` takes its types from `protocol`, which loads no other project module except `clock`. |
+| 4 | Provider ID | A settlement stores the provider's ID or none, and an unrecorded cost keeps it through a repair. |
+| 4 | Needed block | An unrecorded cost that needs a block gets it in the same transaction as its repair. |
+| 4 | Old ledgers | A version 1 ledger is refused, and `admin replace` with `--mark test` installs a new one. |
+| 4 | Marks | A `live` or `dev` ledger refuses the fake model, and a `test` ledger refuses a real provider. |
+| 4 | Live ledgers | `admin create` makes ledgers marked `live` and `dev`. |
+| 4 | Unreadable live ledgers | `admin replace` and `admin restore` accept `--mark live` and `--mark dev` for an old ledger that cannot be read. |
+| 4 | Replaced key | `admin` records the old key's final usage only while the agent is stopped, and it changes no spending total. |
+| 5 | Imports | A test in a new process imports `agent` and finds neither `ledger`, `llm`, nor `sqlite3` loaded. |
+| 5 | Trusted records | `agent` has no way to write a record, a cost, or progress. |
+| 5 | Interruptions | For each row of the interruption table, the next run logs the right meaning and call ID. |
+| 5 | Work IDs | Adding, moving, or removing items keeps the progress, and a changed request under an old ID is refused before any call. |
+| 5 | Attempts | The fourth call for an ID with three failed or unknown ones is refused, and a call that was never sent does not count. |
+| 5 | Prompt hash | Each request record holds the SHA-256 of its prompt. |
+| 5 | Old run logs | A run log of the earlier version is refused and left as it is, for a human to move away. |
+| 5 | Overrun | A run whose last call costs more than its reservation ends with `blocked` and an error status. |
+| 5 | Secrets in Markdown | The run log masks `x` in `**Password:** x`, `**Password**: x`, `` `password`: x ``, and `` `password`: `x` ``. |
+| 5 | Printed records | Text from a model cannot look like another field of a printed record. |
+| 6 | Limits | An agent that never answers, stops reading, or sends one byte at a time cannot keep the run past its time limit. |
+| 6 | Bad messages | A message that is too long, damaged, or out of order ends the run without another model call. |
+| 6 | Refusals | No message to the agent holds the detail of a refusal. |
+| 6 | Crash | An agent that ends during a call leaves a settled and recorded call, and a supervisor that ends leaves no agent running. |
+| 7 | Isolation | Code run as the agent cannot reach a network, `data/`, the key, or `freelunch.admin`, and cannot write its own code. |
+| 7 | Same limits | The limit and crash checks of PR 6 pass against the container itself, which is gone after the run. |
+| 7 | No traces | After a run, the container tool holds no output of the agent. |
+| 7 | Required | A stand-in client marked as a real provider is refused without the container, and so is a plain child process beside a key field. |
+| 8 | Request | It names the approved models, the maximum output tokens, and the approved price as `max_price`, allows only providers that do not collect data, and is sent once. |
+| 8 | Whole timeout | The timeout covers the whole call, also when a provider sends one byte at a time. |
+| 8 | Errors | Each [error](../architecture.md#errors) settles as required, including an error inside a response with status 200. |
+| 8 | Large response | A response above a fixed size settles at the reservation without being read to its end. |
+| 8 | Cost | The reported cost is read as `Decimal`, and never as `float`. |
+| 8 | Other model | An answer from a model that the request did not name settles, counts as failed, and blocks, also after a failed settlement and its repair. |
+| 8 | Key | Each rule on choosing, sending, and exposing the key has a test with a made-up key. |
+| 8 | Overspending | Calls through the whole path, container included, cannot pass the call, day, or month limit of a `live` or `dev` ledger. |
+| 9 | Comparison | Totals that are equal, above, below, and unreadable, a replaced key, and each month-boundary rule follow decisions 1 and 12. |
+| 9 | Recovered calls | A run that ends at the comparison still has the calls it recovered in its records. |
+| 9 | Limits at OpenRouter | A key whose limit or reset period differs from the expected one refuses the run. |
+| 10 | Real isolation | The container tests pass without a skip on the machine that will hold the key, before the key is stored there. |
+| 10 | Approval | The PR confirms the model's list price and answer names, that the [input token bound](../architecture.md#requests) holds, and that it charges for nothing but tokens. |
+| 10 | Account settings | A human confirms that no plugin, preset, or routing default of the OpenRouter account applies to either key. |
+| 10 | Paid calls | The owner approved an estimate of at most three calls and US$0.30 in total, across both keys, before they were made. |
+| 10 | Result | The ledger, the run log, and OpenRouter agree on the cost of each paid call. |
 
 ### Completion
 
 | Item | Rule |
 |---|---|
-| Real Provider | It closes after all nine PRs merge, the acceptance checks pass, and no open decision is left. |
+| Real Provider | It closes after all ten PRs merge, the acceptance checks pass, and no open decision is left. |
 | Merge decision | Every PR touches [protected paths](../architecture.md#protected-paths), so the project owner decides. |
 
 ## Deferred work
 
 | Work | Until |
 |---|---|
-| Splitting `admin/plans.py`, and moving its shared display functions out | The next new or changed `admin` command that records money |
-| Comparing structured values instead of shown text after a confirmation in `admin` | The same change |
-| One function for whether an entry already handled an unrecorded-cost line, which `admin` now decides in two places | The same change |
 | Reading only the needed part of the run log | Phase 4, before scheduling, if a new measurement shows a need |
 | Checking the whole ledger less often | Phase 4, before scheduling, if a new measurement shows a need |
 
