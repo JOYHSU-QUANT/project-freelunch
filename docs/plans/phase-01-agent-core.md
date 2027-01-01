@@ -210,6 +210,7 @@ These belong to the real provider milestone. Its open decisions are in
 | Work | Accepted when |
 |---|---|
 | Live ledgers | `admin create` makes a ledger marked `live`, which refuses the fake model. |
+| Unreadable live ledgers | `admin replace` and `admin restore` accept `--mark live` for an old ledger that cannot be read. |
 | Whole timeout | A test proves that the timeout covers the whole call, not only each read. |
 | Secrets in Markdown | The run log masks `x` in `**Password:** x`, `**Password**: x`, `` `password`: x ``, and `` `password`: `x` ``. |
 | Printed records | Text from a model cannot look like another field of a printed record. |
