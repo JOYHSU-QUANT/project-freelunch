@@ -268,12 +268,12 @@ write that fails later, such as on a full disk, still gives `unreadable_ledger` 
 |---|---|
 | Where | `state` applies these rules to every decision, answer, error, detail, note, reason, and model name when it writes them, so no caller can skip them. |
 | Mask | Replace what looks like a key, password, email address, IP address, wallet address, or path in a home folder with `[key]`, `[email]`, `[ip]`, `[wallet]`, or `[path]`. |
-| Too much, not too little | If the end is unclear, mask more: a path or the value of `Authorization` or `Cookie` up to the end of the line, and a value in quotes up to the closing quote, with whatever is joined to it up to a space, comma, or semicolon. A value in triple quotes counts up to the end of the text. Any other secret value ends at a space. |
+| Too much, not too little | If the end is unclear, mask more: a path or the value of `Authorization` or `Cookie` up to the end of the line, and a value in quotes up to the closing quote, with whatever is joined to it up to a space, comma, or semicolon. Mask a value that starts with three quotes up to the end of the text. Any other secret value ends at a space. |
 | Color codes | Remove them first, because one inside or before a key would hide it. |
 | Long mixed text | Mask any run of 32 or more letters, digits, `_`, `+`, and `-` with both a letter and a digit as a key, even if it is harmless. With a capital, a small letter, and a digit, a `/` counts too. |
 | Escape | Escape every character that is not printable, so text cannot hide or forge a line. |
 | Cut | Keep the first 500 characters, only after masking, because a key that is cut off no longer looks like one. |
-| Limit of masking | It finds known shapes, not names, other personal details, or a password in XML or plain words, so never publish the file. Git ignores it and the pre-commit hook refuses it. |
+| Limit of masking | It finds known shapes, not names, other personal details, or a password in XML or plain words. Quotes that close an earlier text can look like the start of a value and expose part of the next one. So never publish the file. Git ignores it and the pre-commit hook refuses it. |
 | Not text | Any other type of value, such as a missing model name, is a failed record. |
 | Call IDs | Keep them unchanged, because `budget` makes them and they would look like keys. |
 
