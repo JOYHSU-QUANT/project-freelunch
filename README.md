@@ -57,7 +57,8 @@ uv run python -m freelunch main
 ```
 
 The run makes one call, has one refused for its cost, and prints its records. The ledger and the
-run log stay in `data/`, which Git ignores.
+run log stay in `data/`, which Git ignores. Running it again makes no call, because its work is done.
+To repeat the demo, move `data/main.state.db` away first.
 
 See the [architecture](docs/architecture.md), [ledger rules](docs/ledger.md),
 [testing rules](docs/testing.md), and [development workflow](docs/development-workflow.md).

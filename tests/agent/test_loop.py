@@ -1,15 +1,18 @@
 """The steps of a run: what the agent does next, what it records, and when it ends."""
 
+import re
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from freelunch.agent import DEMO, Ending, WorkItem, run_agent
-from freelunch.budget import CallRequest, Gateway, Reason, Run
-from freelunch.ledger import Kind, unrecorded_path
-from freelunch.llm import FakeModel, ModelTimeoutError, NotSentError
+from freelunch.budget import Allowance, CallRequest, Gateway, Reason, Rejected, Run
+from freelunch.budget.limits import DAY_MICRO_USD, MONTH_MICRO_USD
+from freelunch.ledger import Kind, open_ledger, unrecorded_path
+from freelunch.llm import FakeModel, ModelTimeoutError, NotSentError, Reply
 from freelunch.state import Event, Record, StateError, open_run_log
 from tests.budget.conftest import (
     OVER_THE_CALL_LIMIT,
@@ -17,7 +20,9 @@ from tests.budget.conftest import (
     RESERVED,
     ActingModel,
     add_control,
+    blocked,
     open_main,
+    stopped,
 )
 from tests.conftest import ControlledClock, Stopwatch
 from tests.ledger.conftest import entries
@@ -30,6 +35,22 @@ TOO_LARGE = WorkItem("ask for too much", OVER_THE_CALL_LIMIT)
 @pytest.fixture
 def path(clock: ControlledClock) -> Path:
     return open_main(clock)
+
+
+def full_disk(saved: int) -> type[sqlite3.Connection]:
+    """A connection on which only this many records can be saved."""
+
+    class FullDisk(sqlite3.Connection):
+        commits = -1  # The first one only prepares the file.
+
+        def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+            if sql == "COMMIT":
+                if self.commits >= saved:
+                    raise sqlite3.OperationalError("database or disk is full")
+                self.commits += 1
+            return super().execute(sql, *args)
+
+    return FullDisk
 
 
 class Agent:
@@ -92,6 +113,7 @@ def test_the_demo_makes_one_call_and_has_one_rejected(agent: Agent) -> None:
 
 def test_finished_work_is_not_done_again(agent: Agent) -> None:
     agent.run(ITEM)
+    stopped(agent.path, agent.clock)  # It needs no step, so nothing can refuse it.
     model = FakeModel()
     assert agent.run(ITEM, model=model) is Ending.DONE
     assert agent.events()[-2:] == [Event.START, Event.END]
@@ -138,9 +160,52 @@ def test_a_control_during_a_call_ends_the_run_after_it(
 ) -> None:
     model = ActingModel(lambda: add_control(agent.path, agent.clock, kind))
     assert agent.run(ITEM, ITEM, model=model) is reason
-    assert agent.events()[-3:] == [Event.ANSWERED, Event.REJECTED, Event.END]
+    [answered, rejected, _] = agent.records()[-3:]
+    assert answered.event is Event.ANSWERED
+    assert (rejected.event, rejected.reason) == (Event.REJECTED, reason)
+    assert rejected.detail is not None and rejected.detail.endswith(": checking")
     assert agent.progress() == 1
     assert len(model.requests) == 1
+
+
+def _spending(micro_usd: int) -> Callable[[Path, ControlledClock], None]:
+    def spend(path: Path, clock: ControlledClock) -> None:
+        with open_ledger(path, clock) as ledger, ledger.write() as writer:
+            writer.reserve("other", micro_usd)
+
+    return spend
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (stopped, Reason.STOPPED),
+        (blocked, Reason.BLOCKED),
+        # What is left is enough for the cheapest call, but not for this one.
+        (_spending(DAY_MICRO_USD - RESERVED + 1), Reason.DAY_LIMIT),
+        (_spending(MONTH_MICRO_USD - RESERVED + 1), Reason.MONTH_LIMIT),
+    ],
+)
+def test_a_rejection_after_the_step_began_ends_the_run_at_the_same_item(
+    agent: Agent,
+    stopwatch: Stopwatch,
+    change: Callable[[Path, ControlledClock], None],
+    reason: Reason,
+) -> None:
+    class LaterChange(Run):
+        def begin_step(self) -> Allowance | Rejected:
+            allowance = super().begin_step()
+            change(agent.path, agent.clock)
+            return allowance
+
+    model = FakeModel()
+    run = LaterChange(Gateway(agent.path, agent.clock, model), stopwatch)
+    with open_run_log(agent.path, agent.clock) as log:
+        log.start([])
+        assert run_agent(run, log, [ITEM, ITEM]) is reason
+    assert agent.events() == [Event.START, Event.REQUEST, Event.REJECTED, Event.END]
+    assert agent.progress() == 0
+    assert model.requests == []
 
 
 def test_any_other_rejection_of_a_call_ends_the_run(agent: Agent) -> None:
@@ -204,21 +269,46 @@ def test_a_failed_settlement_keeps_the_outcome_and_ends_the_run(
 def test_a_record_that_cannot_be_saved_ends_the_run_without_another_call(
     agent: Agent, saved: int, calls: int
 ) -> None:
-    class FullDisk(sqlite3.Connection):
-        commits = -1  # The first one only prepares the file.
-
-        def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
-            if sql == "COMMIT":
-                if self.commits >= saved:
-                    raise sqlite3.OperationalError("database or disk is full")
-                self.commits += 1
-            return super().execute(sql, *args)
-
     model = FakeModel()
     with pytest.raises(StateError, match="disk is full"):
-        agent.run(*DEMO, model=model, connection_type=FullDisk)
+        agent.run(*DEMO, model=model, connection_type=full_disk(saved))
     assert len(agent.records()) == saved
     assert len(model.requests) == calls
+
+
+@pytest.mark.parametrize("saved", [2, 3], ids=["outcome", "settlement-failure"])
+@pytest.mark.parametrize("outcomes", [[], [ModelTimeoutError("too slow")]], ids=["answer", "error"])
+def test_the_error_names_a_call_whose_outcome_is_not_recorded(
+    agent: Agent, clock: ControlledClock, outcomes: list[Exception], saved: int
+) -> None:
+    model = ActingModel(lambda: clock.advance(seconds=-1), outcomes)  # So it cannot settle.
+    with pytest.raises(StateError, match="disk is full") as error:
+        agent.run(ITEM, model=model, connection_type=full_disk(saved))
+    clock.advance(seconds=1)
+    call = entries(agent.path, clock)[-1]
+    assert re.search(
+        rf"; call {call.call_id} cost \d+ micro-USD and could not be settled \(ClockBehindError: ",
+        str(error.value),
+    )
+
+
+def test_an_answer_without_text_is_an_error_that_names_the_call(agent: Agent) -> None:
+    text: Any = None
+    model = FakeModel([Reply(text, "fake/small", 1, 1, "0.000007")])
+    with pytest.raises(StateError, match="an answer or error") as error:
+        agent.run(ITEM, model=model)
+    call = entries(agent.path, agent.clock)[-1]
+    assert str(error.value).endswith(
+        f"; call {call.call_id} cost {call.amount_micro_usd} micro-USD"
+    )
+    assert agent.events() == [Event.START, Event.REQUEST]
+
+
+def test_an_answer_keeps_why_its_cost_is_not_the_reported_one(agent: Agent) -> None:
+    agent.run(ITEM, model=FakeModel([Reply("hello", "fake/small", 1, 1, None)]))
+    answered = agent.records()[-2]
+    assert (answered.event, answered.cost_micro_usd) == (Event.ANSWERED, RESERVED)
+    assert answered.note == "no usable cost: None"
 
 
 def test_an_interrupt_leaves_the_request_without_an_outcome(agent: Agent) -> None:

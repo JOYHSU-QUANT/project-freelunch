@@ -179,9 +179,8 @@ def test_the_clock_exists_and_is_in_the_live_table() -> None:
 def test_the_agent_gets_only_a_run_of_the_budget() -> None:
     files = modules(PACKAGE)["agent"]
     assert files
-    assert {
-        file.name: ways_past_the_limits(file.read_text(encoding="utf-8")) for file in files
-    } == {file.name: [] for file in files}
+    found = {file: ways_past_the_limits(file.read_text(encoding="utf-8")) for file in files}
+    assert found == {file: [] for file in files}
 
 
 @pytest.mark.parametrize(

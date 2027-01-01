@@ -61,8 +61,8 @@ SCHEMA = (
     CONSTRAINT "a run begins with its start record" CHECK ((run = id) = (event = 'start')),
     CONSTRAINT "a request and its outcome have a step"
         CHECK (step IS NOT NULL OR event IN ('start', 'unknown', 'end')),
-    CONSTRAINT "a call that was made has an ID and a cost"
-        CHECK (call_id IS NOT NULL AND cost_micro_usd IS NOT NULL
+    CONSTRAINT "a call that was made has an ID, a cost, and an answer or error"
+        CHECK (call_id IS NOT NULL AND cost_micro_usd IS NOT NULL AND detail IS NOT NULL
             OR event NOT IN ('answered', 'failed', 'settlement_failed')),
     CONSTRAINT "a rejection and an end have a reason"
         CHECK (reason IS NOT NULL OR event NOT IN ('rejected', 'end'))

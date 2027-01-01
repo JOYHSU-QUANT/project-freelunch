@@ -18,7 +18,12 @@ from tests.worker import CRASH, exit_code, start_worker
 LATER = "2026-12-24T03:15:01.123456Z"
 MAIL = "@".join(["ann", "example.com"])
 CALL_ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
-OUTCOME: dict[str, Any] = {"step": 1, "call_id": CALL_ID, "cost_micro_usd": 26}
+OUTCOME: dict[str, Any] = {
+    "step": 1,
+    "detail": "reply",
+    "call_id": CALL_ID,
+    "cost_micro_usd": 26,
+}
 
 
 @pytest.fixture
@@ -128,7 +133,7 @@ def test_free_text_is_masked_escaped_and_cut(
     values: dict[str, Any] = {field: (text,) if field == "models" else text}
     with open_run_log(ledger, clock) as log:
         log.start([])
-        log.add(Event.FAILED, **OUTCOME, **values)
+        log.add(Event.FAILED, **{**OUTCOME, **values})
         [_, record] = log.records()
     assert getattr(record, field) == ("[email]\\n" + "x" * 1000)[:500]
     assert MAIL.encode() not in state_path(ledger).read_bytes()
@@ -231,8 +236,9 @@ def test_a_record_that_cannot_be_saved_leaves_no_record_or_progress(
             for event in (Event.ANSWERED, Event.FAILED, Event.SETTLEMENT_FAILED)
             for field, rule in (
                 ("step", "have a step"),
-                ("call_id", "has an ID and a cost"),
-                ("cost_micro_usd", "has an ID and a cost"),
+                ("call_id", "has an ID, a cost, and an answer or error"),
+                ("cost_micro_usd", "has an ID, a cost, and an answer or error"),
+                ("detail", "has an ID, a cost, and an answer or error"),
             )
         ),
     ],
@@ -251,8 +257,8 @@ def test_an_unsettled_answer_is_kept_and_not_unknown(ledger: Path, clock: Contro
     with open_run_log(ledger, clock) as log:
         log.start([])
         _request(log)
-        log.add(Event.ANSWERED, next_item=1, detail="reply", **OUTCOME)
-        log.add(Event.SETTLEMENT_FAILED, detail="disk is full", **OUTCOME)
+        log.add(Event.ANSWERED, next_item=1, **OUTCOME)
+        log.add(Event.SETTLEMENT_FAILED, **OUTCOME)
     with open_run_log(ledger, clock) as log:
         log.start([])
         assert log.next_item == 1

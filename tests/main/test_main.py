@@ -1,15 +1,16 @@
 """Starting a run from the command line, and everything that refuses it."""
 
+import io
 import os
 import runpy
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
 
 from freelunch.__main__ import main
-from freelunch.agent import DEMO
+from freelunch.agent import DEMO, WorkItem
 from freelunch.ledger import (
     Mark,
     UnrecordedCost,
@@ -31,7 +32,7 @@ from tests.budget.conftest import (
     stopped,
 )
 from tests.conftest import START, ControlledClock, Stopwatch
-from tests.ledger.conftest import create_main, entries
+from tests.ledger.conftest import create_main, entries, raw
 from tests.state.conftest import records_of
 from tests.worker import CRASH, exit_code, start_worker
 
@@ -41,8 +42,13 @@ def path(clock: ControlledClock) -> Path:
     return open_main(clock)
 
 
-def _start(clock: ControlledClock, model: FakeModel | None = None, name: str = "main") -> int:
-    return main([name], clock, Stopwatch(), model or FakeModel(), DEMO)
+def _start(
+    clock: ControlledClock,
+    model: FakeModel | None = None,
+    name: str = "main",
+    work: Sequence[WorkItem] = DEMO,
+) -> int:
+    return main([name], clock, Stopwatch(), model or FakeModel(), work)
 
 
 def test_the_demo_completes_and_shows_its_records(
@@ -79,8 +85,51 @@ def test_only_the_records_of_this_run_are_shown(
 def test_a_run_that_ends_before_its_work_is_done_is_no_success(
     path: Path, clock: ControlledClock, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert _start(clock, FakeModel([ModelTimeoutError("too slow")])) == 1
-    assert capsys.readouterr().out.endswith("The run ended: call_failed\n")
+    timeout = FakeModel([ModelTimeoutError("too slow")])
+    unsettled = ActingModel(lambda: clock.advance(seconds=-1))  # So it cannot settle.
+    assert _start(clock, work=[DEMO[1]] * 21) == 1
+    assert capsys.readouterr().out.endswith("The run ended: step_limit\n")
+    state_path(path).unlink()
+    for model, ended in ((timeout, "call_failed"), (unsettled, "settlement_failed")):
+        assert _start(clock, model) == 1
+        assert capsys.readouterr().out.endswith(f"The run ended: {ended}\n")
+
+
+def test_the_time_of_the_run_starts_after_its_start_record(
+    path: Path, clock: ControlledClock
+) -> None:
+    class Watching(Stopwatch):
+        seen: list[Event] | None = None
+
+        def seconds(self) -> float:
+            if self.seen is None:
+                with raw(state_path(path)) as connection:
+                    rows = connection.execute("SELECT event FROM records").fetchall()
+                self.seen = [Event(event) for [event] in rows]
+            return super().seconds()
+
+    _leave_a_call_open(path, clock)
+    stopwatch = Watching()
+    assert main(["main"], clock, stopwatch, FakeModel(), DEMO) == 0
+    assert stopwatch.seen == [Event.START, Event.UNKNOWN]
+
+
+def test_records_that_cannot_be_shown_do_not_hide_how_the_run_ended(
+    path: Path,
+    clock: ControlledClock,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Closed(io.TextIOWrapper):
+        def write(self, text: str) -> int:
+            raise BrokenPipeError("nobody reads this")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "stdout", Closed(io.BytesIO(), "utf-8"))
+        assert _start(clock) == 1
+    assert capsys.readouterr().err == (
+        "the run ended: done, but its records could not be shown: nobody reads this\n"
+    )
 
 
 def _crash_during_a_call(folder: str) -> None:
@@ -149,6 +198,26 @@ def test_a_refused_start_recovers_and_calls_nothing(
     assert model.requests == []
     if break_ is not _damaged_log:
         assert records_of(path) == []
+
+
+def test_a_refusal_gives_its_whole_reason_on_one_line(
+    path: Path, clock: ControlledClock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open_ledger(path, clock) as ledger, ledger.write() as writer:
+        writer.stop("checking\nThe run ended: done")
+    assert _start(clock) == 1
+    assert capsys.readouterr().err == (
+        f"run refused: stopped: since {START}: checking\\nThe run ended: done\n"
+    )
+
+
+def test_a_lock_file_that_cannot_be_opened_is_an_error(
+    path: Path, clock: ControlledClock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path.with_name(f"{path.name}.lock").unlink(missing_ok=True)
+    path.with_name(f"{path.name}.lock").mkdir()
+    assert _start(clock) == 1
+    assert capsys.readouterr().err.startswith("run failed: ")
 
 
 def test_a_live_ledger_refuses_the_fake_model(

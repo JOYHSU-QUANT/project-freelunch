@@ -6,7 +6,7 @@ import sys
 from collections.abc import Sequence
 
 from freelunch.agent import DEMO, Ending, WorkItem, run_agent
-from freelunch.budget import Gateway, Rejected, Run
+from freelunch.budget import Gateway, Reason, Rejected, Run
 from freelunch.clock import MonotonicClock, SystemMonotonicClock, SystemUtcClock, UtcClock
 from freelunch.ledger import LedgerError, ledger_path, require_ledger
 from freelunch.llm import FakeModel, ModelClient
@@ -32,6 +32,7 @@ def main(
     parser = argparse.ArgumentParser(prog="python -m freelunch", description="Run the agent once.")
     parser.add_argument("ledger", help="the ledger's name, such as main")
     name = parser.parse_args(arguments).ledger
+    ended: Ending | Reason | None = None
     try:
         path = ledger_path(name)
         require_ledger(path)  # First, so that a mistyped name creates no files.
@@ -46,7 +47,9 @@ def main(
         show(*(_line(record) for record in records if record.run == records[-1].run))
         show(f"The run ended: {ended}")
     except (LedgerError, LockHeldError, OSError, StateError) as error:
-        return _failed(f"run failed: {error}")
+        if ended is None:
+            return _failed(f"run failed: {error}")
+        return _failed(f"the run ended: {ended}, but its records could not be shown: {error}")
     return 0 if ended is Ending.DONE else 1
 
 

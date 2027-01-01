@@ -13,7 +13,7 @@ from freelunch.budget import (
     Run,
     SettlementFailed,
 )
-from freelunch.state import Event, RunLog
+from freelunch.state import Event, RunLog, StateError
 
 
 @dataclass(frozen=True)
@@ -65,29 +65,33 @@ def _step(step: int, run: Run, log: RunLog, work: Sequence[WorkItem]) -> Ending 
         max_output_tokens=request.max_output_tokens,
     )
     outcome = run.call(request)
-    match outcome:
-        case Rejected(reason, detail):
-            # A call above its own limit would be refused again, so go on to the next item.
-            skip = reason is Reason.CALL_LIMIT
-            progress = log.next_item + 1 if skip else None
-            log.add(Event.REJECTED, next_item=progress, step=step, reason=reason, detail=detail)
-            return None if skip else reason
-        case SettlementFailed(call, detail):
-            _record(log, step, call)
-            log.add(
-                Event.SETTLEMENT_FAILED,
-                step=step,
-                detail=detail,
-                call_id=call.call_id,
-                cost_micro_usd=call.cost_micro_usd,
-            )
-            return Ending.SETTLEMENT_FAILED
-        case _:
-            return _record(log, step, outcome)
+    if isinstance(outcome, Rejected):
+        # A call above its own limit would be refused again, so go on to the next item.
+        skip = outcome.reason is Reason.CALL_LIMIT
+        log.add(
+            Event.REJECTED,
+            next_item=log.next_item + 1 if skip else None,
+            step=step,
+            reason=outcome.reason,
+            detail=outcome.detail,
+        )
+        return None if skip else outcome.reason
+    call = outcome.call if isinstance(outcome, SettlementFailed) else outcome
+    unsettled = outcome.detail if isinstance(outcome, SettlementFailed) else None
+    try:
+        return _record(log, step, call, unsettled)
+    except StateError as error:
+        # The run log may lack this call now, so the message must name it.
+        made = f"call {call.call_id} cost {call.cost_micro_usd} micro-USD"
+        settlement = "" if unsettled is None else f" and could not be settled ({unsettled})"
+        raise StateError(f"{error}; {made}{settlement}") from error
 
 
-def _record(log: RunLog, step: int, call: Answered | Failed) -> Ending | None:
-    """Record a call that was made. A failed one may have cost money, so it is not repeated."""
+def _record(
+    log: RunLog, step: int, call: Answered | Failed, unsettled: str | None
+) -> Ending | None:
+    """Record a call that was made, and why its cost could not be settled, if it was not."""
+    ended = None
     if isinstance(call, Failed):
         log.add(
             Event.FAILED,
@@ -97,17 +101,27 @@ def _record(log: RunLog, step: int, call: Answered | Failed) -> Ending | None:
             cost_micro_usd=call.cost_micro_usd,
             note=call.note,
         )
-        return Ending.CALL_FAILED
+        ended = Ending.CALL_FAILED  # It may have cost money, so this run does not repeat it.
+    else:
+        log.add(
+            Event.ANSWERED,
+            next_item=log.next_item + 1,
+            step=step,
+            detail=call.text,
+            models=(call.model,),
+            call_id=call.call_id,
+            cost_micro_usd=call.cost_micro_usd,
+            note=call.note,
+            input_tokens=call.input_tokens,
+            output_tokens=call.output_tokens,
+        )
+    if unsettled is None:
+        return ended
     log.add(
-        Event.ANSWERED,
-        next_item=log.next_item + 1,
+        Event.SETTLEMENT_FAILED,
         step=step,
-        detail=call.text,
-        models=(call.model,),
+        detail=unsettled,
         call_id=call.call_id,
         cost_micro_usd=call.cost_micro_usd,
-        note=call.note,
-        input_tokens=call.input_tokens,
-        output_tokens=call.output_tokens,
     )
-    return None
+    return Ending.SETTLEMENT_FAILED

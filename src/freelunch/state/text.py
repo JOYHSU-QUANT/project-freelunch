@@ -16,6 +16,9 @@ _SECRET_NAME = (
     r"|credential|(?:api|private|access)[ _.-]?key|(?-i:_KEY)(?![a-z]))"
 )
 
+# What may come before the quotes of a string in Python, such as the `b` of bytes.
+_PREFIX = r"(?:[bfru]{1,2}(?=[\"']))?+"
+
 # When unsure where something ends, a pattern masks too much rather than too little. Each one
 # starts only where the character before cannot belong to it, and never gives back what it
 # matched, so the time it takes grows only with the length of the text.
@@ -48,9 +51,11 @@ _MASKS = (
         # a pair in quotes, or after the space of a command's option.
         r"\g<1>[key]",
         r"(?i)(?<![\w.-])((?=(--)?)(?>[\w.-]*?" + _SECRET_NAME + r")[\w.-]*+"
-        r"(?:[\\\"']*+\]?+\s*+[:=]++>?\s*+|[\\\"']++\s*+,\s*+|(?(2)\s++(?!--)|(?!)))(?:b(?=[\"']))?+)"
+        r"(?:[\\\"']*+\]?+\s*+[:=]++>?\s*+|[\\\"']++\s*+,\s*+|(?(2)\s++(?!--)|(?!)))"
+        + _PREFIX
+        + r")"
         # A type may come before the value, as in `key: str | None = "x"`.
-        r"(?:(?:(?<=:)|(?<=:\s))[\w.,| \[\]]{1,80}?\s=\s++)?"
+        r"(?:(?:(?<=:)|(?<=:\s))[\w.,| \[\]]{1,80}?\s=\s++" + _PREFIX + r")?"
         r"(?:([\"'])(?:\\.|(?!\3)[^\\\r\n])*+\3?"
         r"|\\++([\"'])(?:(?!\4)[^\r\n])*+\4?"
         r"|(?:[^\s,;]|[,;](?!\s|\Z))++)",
