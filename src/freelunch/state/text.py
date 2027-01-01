@@ -49,18 +49,20 @@ _MASKS = (
     (
         # What follows a name that says it is secret: after `:`, `=`, or `=>`, after the comma of
         # a pair in quotes, or after the space of a command's option.
-        r"\g<1>[key]",
+        "\\g<1>[key]\0",  # Marked for the next pattern.
         r"(?i)(?<![\w.-])((?=(--)?)(?>[\w.-]*?" + _SECRET_NAME + r")[\w.-]*+"
         r"(?:[\\\"']*+\]?+\s*+[:=]++>?\s*+|[\\\"']++\s*+,\s*+|(?(2)\s++(?!--)|(?!)))"
         + _PREFIX
         + r")"
         # A type may come before the value, as in `key: str | None = "x"`.
         r"(?:(?:(?<=:)|(?<=:\s))[\w.,| \[\]]{1,80}?\s=\s++" + _PREFIX + r")?"
-        # Quotes can come in threes, and what is joined to the last one is part of the value.
-        r"(?:(\"{3}|'{3}|[\"'])(?:\\.|(?!\3)[^\\\r\n])*+(?:\3[^\s,;]*+)?+"
-        r"|\\++([\"'])(?:(?!\4)[^\r\n])*+\4?"
+        r"(?:(\"{3}|'{3})(?:\\.|(?!\3)[^\\])*+\3?"
+        r"|([\"'])(?:\\.|(?!\4)[^\\\r\n])*+\4?"
+        r"|\\++([\"'])(?:(?!\5)[^\r\n])*+\5?"
         r"|(?:[^\s,;]|[,;](?!\s|\Z))++)",
     ),
+    # What is joined to the closing quote. The pattern above would miss a secret name in it.
+    ("[key]", r"\[key\]\x00[^\s,;]*+"),
     (
         "[key]",
         _START + r"(?:(?:sk|pk|rk)[_-]|gh[opsur]_|github_pat_|glpat-|xox[abeoprs]-"
