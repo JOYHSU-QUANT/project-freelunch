@@ -192,13 +192,13 @@ flowchart LR
 
 ## Results
 
-The checks ran on `main` after all ten PRs had merged. The phase used only the fake model and
-made no paid call.
+The checks ran after all ten PRs had merged, with three missing tests for restores added. The phase
+used only the fake model and made no paid call.
 
 | Check | Result |
 |---|---|
 | PR acceptance | Every row above has at least one passing test or check. |
-| Tests | 1,731 tests passed on Linux. On Windows 1,730 passed and one was skipped, because Windows has no `socket.sendmsg`. |
+| Tests | All 1,737 tests passed on Linux, and on Windows one was skipped because Windows has no `socket.sendmsg`. |
 | Coverage | `ledger`, `admin`, and `budget` are at 100% of lines and branches. |
 | Demo | The [README commands](../../README.md#local-demo) gave one settled call, one call refused with `call_limit`, and a saved record of both. |
 
@@ -210,7 +210,6 @@ These belong to the real provider milestone. Its open decisions are in
 | Work | Accepted when |
 |---|---|
 | Live ledgers | `admin create` makes a ledger marked `live`, which refuses the fake model. |
-| Answering model | `budget` detects an answer from a model that the request did not name. |
 | Whole timeout | A test proves that the timeout covers the whole call, not only each read. |
-| Secrets in Markdown | The run log masks the value in `**Password:** value` and in the same text with the name in backticks. |
+| Secrets in Markdown | The run log masks `x` in `**Password:** x`, `**Password**: x`, `` `password`: x ``, and `` `password`: `x` ``. |
 | Printed records | Text from a model cannot look like another field of a printed record. |
