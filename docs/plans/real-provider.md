@@ -74,7 +74,7 @@ sequenceDiagram
 | `budget` | Uses the types of `protocol`, takes the call ID from its caller, keeps the step and time limits, and makes the comparison | `ledger`, `llm`, `protocol` |
 | `llm` | Adds the OpenRouter client and reading the key's usage | — |
 | `ledger` | Splits `store.py`, and adds the fields, marks, and entry of version 2 | — |
-| `state` | Adds the work ID, the request hash, and the call ID of a request | — |
+| `state` | Adds the work ID, the request hash, the prompt hash, and the call ID of a request, and the lock for each mark | — |
 | `admin` | Splits `plans.py`, and adds live and development ledgers and replaced keys | `ledger`, `state` |
 | `__main__` | Chooses the model client, reads the key, and starts the supervisor | All except `admin` |
 
@@ -135,7 +135,7 @@ One choice is still open: PR 10 proposes the model of decision 10, and the proje
 | Usage cannot be read | End the run with the reason `usage_unreadable`, without a block. |
 | Start of a month | End the run the same way in the first 10 minutes of a UTC month, or if the month changes during the comparison, because the provider may still show the old month. |
 | After a mismatch | A human finds the cause, then stops, enters opening spend with the provider's totals, resumes, and lifts. |
-| Totals for opening spend | Always enter the full month and day totals of every key used this month, as OpenRouter lists them, disabled ones included. |
+| Totals for opening spend | Always enter the full month and day totals of every key of the ledger's mark used this month, as OpenRouter lists them, disabled ones included. |
 | Boundary calls in those totals | They can then count in both months, which is accepted because it only makes the limits stricter. |
 | Mismatch of an earlier month | A human enters what that month lacks as an other cost. |
 | End of a month | Before a month is judged, a human compares its final total at OpenRouter with the ledger, because the key's usage starts again at zero. |
@@ -150,14 +150,15 @@ One choice is still open: PR 10 proposes the model of decision 10, and the proje
 | Development costs | They are not operating costs, and are published apart from them with the results. |
 | Possibly leaked | Treat a key that may have leaked as leaked. |
 | Key of a call | Each reservation stores a fingerprint of its key, the start of the key's SHA-256, which does not reveal the key. |
-| Changed key | A run whose key differs from that of the latest reservation is refused until the old key's final usage is recorded. |
+| Changed key | A run whose key differs from that of the latest reservation is refused until the old key's final usage is recorded after that reservation. |
 | Replaced key | With the old key disabled and the locks of the ledger and its mark held, so no call is in flight, a human records its final usage of this UTC month and day with an `admin` command. |
 | Wrong record | The latest record for a fingerprint or name counts, so recording again corrects it, and `admin` shows the record that it replaces. |
 | Lost fingerprint | If the old key's fingerprint is no longer known, the human enters a name for the key instead, which never counts as the current key. |
 | Names | A name stands for one key only and never satisfies the changed-key rule, and if the fingerprint is found later, the human records zero under the name. |
 | Replaced or restored ledger | `admin` lists the lost records of replaced keys if it can read the old ledger, and the human enters them again before opening spend. |
 | Check at opening spend | For a `live` or `dev` ledger, `admin` shows the replaced keys recorded for this month before the human types `yes`, and says to record any that is missing. |
-| Order after a leak | Disable the key without deleting it, stop, read its final usage at OpenRouter, record it, store the new key, and then resume. |
+| Order after a leak | Disable the key without deleting it, stop, wait at least 10 minutes, read its final usage at OpenRouter, record it, store the new key, read the old key's usage again and correct the record if it rose, and then resume. |
+| Unused key | Record a replaced key even if it never made a call, because no check can notice that it is missing. |
 | One run for each key | A run with a real provider also holds a lock for its mark, so two ledgers never use one key at once. |
 | Address | The key is sent only to one fixed HTTPS address, which only tests can replace, through a Python parameter. |
 | Redirects | The client refuses them. |
@@ -167,23 +168,26 @@ One choice is still open: PR 10 proposes the model of decision 10, and the proje
 |---|---|
 | Container | It has no network, no mounted folder, a read-only file system, a user without privileges, and limits on memory, processor time, and processes. |
 | Content | Its image holds only `agent`, `protocol`, and `clock`, and is built from a list of allowed files. |
-| Start | Protected code holds the start options and names the image by its digest. |
+| Build | Before a run, protected code builds the image from the current code, on a base image pinned by digest. The build only copies files and runs none of them. |
+| Start | Protected code holds the start options and starts the image by the ID that its own build returned, never by a tag. |
 | Channel | It talks to the supervisor only through its standard input and output. |
 | Other output | The container keeps no log, because it would hold whole prompts, and the supervisor discards standard error. |
 | Messages | The supervisor limits the size of each message and checks every field, and any other message ends the run. |
 | Errors and refusals | For either, the agent gets only its typed reason, because the detail can hold a local path. |
 | Real model | A run with a real provider is refused without the container. |
 | Fake and real models | Each approved model is marked as fake or real, and `budget` rejects one that does not fit the ledger's mark as `unapproved_model`. |
-| Fake model | It may use a plain child process with an empty environment, unless the repo root holds `.env` or the environment holds a key field. |
+| Fake model | It may use a plain child process with an empty environment, unless the repo root holds `.env` or the environment holds a key field. Only tests can replace the checked folder, through a Python parameter. |
 | Agent ends during a call | The supervisor waits for the call, settles and records it, counts an answered item as finished, and then ends the run. |
 | Supervisor ends during a call | The agent process ends too, and the next run recovers the call. |
 
 | Work items (9, 13) | Rule |
 |---|---|
-| ID | It never changes and is never used for other work, so items can be added, moved, or removed. |
+| ID | It is 1 to 64 lowercase letters, digits, and hyphens. It never changes and is never used for other work, so items can be added, moved, or removed. |
 | Hash | It covers the prompt, the models, and the maximum output tokens, but not the price. |
+| Who computes the hash | The agent lists one for each ID, and the supervisor computes it again from each request before reserving the call, and ends the run with `bad_message` if they differ. |
 | Changed request | An ID with a `request` record and another hash refuses the run before any call, whatever became of that request. |
 | Way out | The error names the ID, and a human restores the request or removes the item and gives the work a new ID. |
+| Finished | An item is finished once it is answered or refused with `call_limit`. |
 | Who decides | The supervisor picks the next item and decides that the listed work is `done`. |
 | The list itself | It is the agent's claim, which changes only by PR, and no spending limit depends on it. |
 | Attempts | Distinct calls that failed or whose outcome is unknown count, for the ID and for the hash, but not one that was provably never sent. |
@@ -202,7 +206,7 @@ One choice is still open: PR 10 proposes the model of decision 10, and the proje
 |---|---|
 | Several reasons | The order is `settlement_failed`, `blocked`, `call_failed`, and then `bad_message` or `agent_failed`. |
 | New reasons | `usage_mismatch`, `usage_unreadable`, `key_refused`, `work_changed`, `attempt_limit`, `bad_message`, and `agent_failed` for an agent that ends too early. |
-| Before the `start` record | A missing key or container refuses the start, which writes no record. |
+| Before the `start` record | A missing key or container, or a failed build of the image, refuses the start, which writes no record. |
 | With the comparison | An unrecorded change of key, or another limit at OpenRouter, ends the run with the reason `key_refused` and without a block. |
 | Status | Only `done` ends with status 0. |
 
@@ -245,7 +249,7 @@ flowchart LR
 | 4 | Ledger schema version 2 with the provider's ID and key fingerprint of a call, the `dev` mark, a lock for each mark, and replaced keys, and live and development ledgers through `admin` |
 | 5 | `supervisor`, still in one process, which picks the work and writes the run records, with call IDs, work IDs, and stricter masking |
 | 6 | The agent in its own process, with the step and time limits applied outside it |
-| 7 | The container for the agent process |
+| 7 | The container for the agent process, and `.env.example` with the names of the two key fields |
 | 8 | The OpenRouter client, choosing and reading the key, and the limits for `dev`, tested only against a local stand-in provider |
 | 9 | The comparison with OpenRouter's usage at the start of a run |
 | 10 | The first approved model, its work items, choosing it in `__main__`, and the first paid calls with the development key and then the live key |
@@ -261,7 +265,7 @@ Each PR updates the rules that it changes, besides those of its decisions.
 | 4 | [Architecture](../architecture.md) | The lock for each mark, which `admin` holds while it records a replaced key |
 | 5 | [Testing](../testing.md) | 100% coverage for `supervisor`, also in `tools/check_coverage.py` |
 | 6 | [Testing](../testing.md) | How tests start and guard an agent process that talks over standard input and output |
-| 7 | [Testing](../testing.md) | An allowed skip of the container tests in CI on Windows, which cannot run the container |
+| 7 | [Testing](../testing.md) | Allowed skips of the container tests in CI on Windows, which cannot run the container, and on a local machine without the container tool, but never in CI on Linux |
 | 7 | [Architecture](../architecture.md#protected-paths) | The image definition and start options as protected paths |
 | 8 | [Testing](../testing.md) | A local stand-in provider for tests of the OpenRouter client |
 | 8 | [Architecture](../architecture.md) | That a run with a real provider holds the lock for its mark, and where the key is read and sent |
@@ -285,24 +289,28 @@ Each PR updates the rules that it changes, besides those of its decisions.
 | 4 | Unreadable live ledgers | `admin replace` and `admin restore` accept `--mark live` and `--mark dev` for an old ledger that cannot be read. |
 | 4 | Replaced key | `admin` records the old key's final usage only under the locks of the ledger and its mark, the latest record for a fingerprint or name counts, the one it replaces is shown, and it changes no spending total. |
 | 4 | Lost fingerprint | A replaced key can be recorded under a name, which cannot be mistaken for a fingerprint. |
+| 4 | Opening spend | For a `live` or `dev` ledger, `admin` shows this month's replaced keys and the reminder before the human types `yes`. |
 | 4 | Lost key records | `admin replace` and `admin restore` list the records of replaced keys that the new ledger lacks. |
 | 5 | Imports | A test in a new process imports `agent` and finds neither `ledger`, `llm`, nor `sqlite3` loaded. |
 | 5 | Trusted records | `agent` has no way to write a record, a cost, or progress. |
 | 5 | Interruptions | For each row of the interruption table, the next run logs the right meaning and call ID. |
-| 5 | Work IDs | Adding, moving, or removing items keeps the progress, and a changed request under an old ID is refused before any call. |
+| 5 | Work IDs | Adding, moving, or removing items keeps the progress, and a changed request under an old ID or an ID in another format is refused before any call. |
+| 5 | Wrong hash | A request that does not match the hash listed for its ID ends the run before it is reserved. |
 | 5 | Attempts | The fourth call after three failed or unknown ones is refused, also under a new ID with the same request, and neither a call that was never sent nor one logged twice adds to the count. |
 | 5 | Restored ledger | After a restore that reopens an answered call, its item stays finished. |
 | 5 | Prompt hash | Each request record holds the SHA-256 of its prompt. |
 | 5 | Old run logs | A run log of the earlier version is refused and left as it is, for a human to move away. |
 | 5 | Overrun | A run whose last call costs more than its reservation ends with `blocked` and an error status. |
 | 5 | Secrets in Markdown | The run log masks `x` in `**Password:** x`, `**Password**: x`, `` `password`: x ``, and `` `password`: `x` ``. |
-| 5 | Printed records | Text from a model cannot look like another field of a printed record. |
+| 5 | Printed records | Text from the agent or a model cannot look like another field of a printed record. |
 | 6 | Limits | An agent that never answers, stops reading, or sends one byte at a time cannot keep the run past its time limit. |
 | 6 | Bad messages | A message that is too long, damaged, or out of order ends the run without another model call. |
 | 6 | Errors and refusals | No message to the agent holds the detail of an error or a refusal. |
 | 6 | Crash | An agent that ends during a call leaves a settled and recorded call, and a supervisor that ends leaves no agent running. |
 | 7 | Isolation | Code run as the agent cannot reach a network, `data/`, the key, or `freelunch.admin`, and cannot write its own code. |
 | 7 | Same limits | The limit and crash checks of PR 6 pass against the container itself, which is gone after the run. |
+| 7 | Current code | After a change to `agent`, the next run uses the new code, and a failed build refuses the run. |
+| 7 | Clean image | An image built from a test copy of the repo with a made-up key in `.env`, another in the environment, and a made-up file in `data/` holds none of them. |
 | 7 | No traces | After a run, the container tool holds no output of the agent. |
 | 7 | Required | A stand-in client marked as a real provider is refused without the container, and so is a plain child process when the repo root holds `.env` or the environment holds a key field, from any working directory. |
 | 8 | Request | It names the approved models, the maximum output tokens, and the approved price as `max_price`, allows only providers that do not collect data, and is sent once. |
@@ -317,7 +325,7 @@ Each PR updates the rules that it changes, besides those of its decisions.
 | 8 | One run for each key | A second run with the same mark is refused while the first one is active, also with another ledger. |
 | 8 | Overspending | Calls through the whole path, container included, cannot pass the call, day, or month limit of a `live` or `dev` ledger. |
 | 9 | Comparison | Totals that are equal, above, below, and unreadable, a replaced key, and each month-boundary rule follow decisions 1 and 12. |
-| 9 | Changed key | A run whose key differs from that of the latest reservation is refused until usage is recorded for that reservation's fingerprint, and a record under a name is not enough. |
+| 9 | Changed key | A run whose key differs from that of the latest reservation is refused until usage is recorded for that reservation's fingerprint, and neither a record under a name nor one made before that reservation is enough. |
 | 9 | Keys after a replacement | After `admin replace`, also of an unreadable ledger, opening spend shows the recorded keys and the reminder, and the comparison counts the records entered again. |
 | 9 | Recovered calls | A run that ends at the comparison still has the calls it recovered in its records. |
 | 9 | Limits at OpenRouter | A key whose limit or reset period differs from the expected one ends the run with `key_refused`. |
