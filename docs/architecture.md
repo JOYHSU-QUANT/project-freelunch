@@ -268,7 +268,7 @@ write that fails later, such as on a full disk, still gives `unreadable_ledger` 
 |---|---|
 | Where | `state` applies these rules to every decision, answer, error, detail, note, reason, and model name when it writes them, so no caller can skip them. |
 | Mask | Replace what looks like a key, password, email address, IP address, wallet address, or path in a home folder with `[key]`, `[email]`, `[ip]`, `[wallet]`, or `[path]`. |
-| Too much, not too little | If the end is unclear, mask more: a path or the value of `Authorization` or `Cookie` up to the end of the line, and a value in quotes up to the closing quote, with whatever is joined to it up to a space, comma, or semicolon. Any other secret value ends at a space. |
+| Too much, not too little | If the end is unclear, mask more: a path or the value of `Authorization` or `Cookie` up to the end of the line, and a value in quotes up to the closing quote, with whatever is joined to it up to a space, comma, or semicolon. A value in triple quotes counts up to the end of the text. Any other secret value ends at a space. |
 | Color codes | Remove them first, because one inside or before a key would hide it. |
 | Long mixed text | Mask any run of 32 or more letters, digits, `_`, `+`, and `-` with both a letter and a digit as a key, even if it is harmless. With a capital, a small letter, and a digit, a `/` counts too. |
 | Escape | Escape every character that is not printable, so text cannot hide or forge a line. |

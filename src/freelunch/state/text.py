@@ -56,9 +56,10 @@ _MASKS = (
         + r")"
         # A type may come before the value, as in `key: str | None = "x"`.
         r"(?:(?:(?<=:)|(?<=:\s))[\w.,| \[\]]{1,80}?\s=\s++" + _PREFIX + r")?"
-        r"(?:(\"{3}|'{3})(?:\\.|(?!\3)[^\\])*+\3?"
-        r"|([\"'])(?:\\.|(?!\4)[^\\\r\n])*+\4?"
-        r"|\\++([\"'])(?:(?!\5)[^\r\n])*+\5?"
+        # Three quotes may also end a text that holds the name, so their own end is unclear.
+        r"(?:(?:\"{3}|'{3}).*+"
+        r"|([\"'])(?:\\.|(?!\3)[^\\\r\n])*+\3?"
+        r"|\\++([\"'])(?:(?!\4)[^\r\n])*+\4?"
         r"|(?:[^\s,;]|[,;](?!\s|\Z))++)",
     ),
     # What is joined to the closing quote. The pattern above would miss a secret name in it.
