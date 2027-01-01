@@ -152,8 +152,9 @@ One choice is still open: PR 10 proposes the model of decision 10, and the proje
 | Key of a call | Each reservation stores a fingerprint of its key, the start of the key's SHA-256, which does not reveal the key. |
 | Changed key | A run whose key differs from that of the latest reservation is refused until the old key's final usage is recorded. |
 | Replaced key | With the old key disabled and the locks of the ledger and its mark held, so no call is in flight, a human records its final usage of this UTC month and day with an `admin` command. |
-| Wrong record | The latest record for a fingerprint or name counts, so recording again corrects it. |
+| Wrong record | The latest record for a fingerprint or name counts, so recording again corrects it, and `admin` shows the record that it replaces. |
 | Lost fingerprint | If the old key's fingerprint is no longer known, the human enters a name for the key instead, which never counts as the current key. |
+| Names | A name stands for one key only and never satisfies the changed-key rule, and if the fingerprint is found later, the human records zero under the name. |
 | Replaced or restored ledger | `admin` lists the lost records of replaced keys if it can read the old ledger, and the human enters them again before opening spend. |
 | Check at opening spend | For a `live` or `dev` ledger, `admin` shows the replaced keys recorded for this month before the human types `yes`, and says to record any that is missing. |
 | Order after a leak | Disable the key without deleting it, stop, read its final usage at OpenRouter, record it, store the new key, and then resume. |
@@ -282,7 +283,7 @@ Each PR updates the rules that it changes, besides those of its decisions.
 | 4 | Marks | A `live` or `dev` ledger refuses the fake model, and a `test` ledger refuses a real provider. |
 | 4 | Live ledgers | `admin create` makes ledgers marked `live` and `dev`. |
 | 4 | Unreadable live ledgers | `admin replace` and `admin restore` accept `--mark live` and `--mark dev` for an old ledger that cannot be read. |
-| 4 | Replaced key | `admin` records the old key's final usage only under the locks of the ledger and its mark, the latest record for a key counts, and it changes no spending total. |
+| 4 | Replaced key | `admin` records the old key's final usage only under the locks of the ledger and its mark, the latest record for a fingerprint or name counts, the one it replaces is shown, and it changes no spending total. |
 | 4 | Lost fingerprint | A replaced key can be recorded under a name, which cannot be mistaken for a fingerprint. |
 | 4 | Lost key records | `admin replace` and `admin restore` list the records of replaced keys that the new ledger lacks. |
 | 5 | Imports | A test in a new process imports `agent` and finds neither `ledger`, `llm`, nor `sqlite3` loaded. |
@@ -316,7 +317,7 @@ Each PR updates the rules that it changes, besides those of its decisions.
 | 8 | One run for each key | A second run with the same mark is refused while the first one is active, also with another ledger. |
 | 8 | Overspending | Calls through the whole path, container included, cannot pass the call, day, or month limit of a `live` or `dev` ledger. |
 | 9 | Comparison | Totals that are equal, above, below, and unreadable, a replaced key, and each month-boundary rule follow decisions 1 and 12. |
-| 9 | Changed key | A run whose key differs from that of the latest reservation is refused until the old key's usage is recorded. |
+| 9 | Changed key | A run whose key differs from that of the latest reservation is refused until usage is recorded for that reservation's fingerprint, and a record under a name is not enough. |
 | 9 | Keys after a replacement | After `admin replace`, also of an unreadable ledger, opening spend shows the recorded keys and the reminder, and the comparison counts the records entered again. |
 | 9 | Recovered calls | A run that ends at the comparison still has the calls it recovered in its records. |
 | 9 | Limits at OpenRouter | A key whose limit or reset period differs from the expected one ends the run with `key_refused`. |
