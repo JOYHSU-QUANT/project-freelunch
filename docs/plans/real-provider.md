@@ -152,7 +152,8 @@ One choice is still open: PR 10 proposes the model of decision 10, and the proje
 | Key of a call | Each reservation stores a fingerprint of its key, the start of the key's SHA-256, which does not reveal the key. |
 | Changed key | A run whose key differs from that of the latest reservation is refused until the old key's final usage is recorded. |
 | Replaced key | With the old key disabled and the locks of the ledger and its mark held, so no call is in flight, a human records its final usage of this UTC month and day with an `admin` command. |
-| Wrong record | The latest record for a fingerprint counts, so recording again corrects it. |
+| Wrong record | The latest record for a fingerprint or name counts, so recording again corrects it. |
+| Lost fingerprint | If the old key's fingerprint is no longer known, the human enters a name for the key instead, which never counts as the current key. |
 | Replaced or restored ledger | `admin` lists the lost records of replaced keys if it can read the old ledger, and the human enters them again before opening spend. |
 | Check at opening spend | For a `live` or `dev` ledger, `admin` shows the replaced keys recorded for this month before the human types `yes`, and says to record any that is missing. |
 | Order after a leak | Disable the key without deleting it, stop, read its final usage at OpenRouter, record it, store the new key, and then resume. |
@@ -240,7 +241,7 @@ flowchart LR
 | 1 | `ledger/store.py` split into data types, reading and writing entries, and opening and checking files, with no change in behavior |
 | 2 | `admin/plans.py` split, with its shared display functions in their own file, structured values compared after a confirmation, and one function for whether an entry handled an unrecorded-cost line |
 | 3 | The request and outcome types in `protocol` |
-| 4 | Ledger schema version 2 with the provider's ID and key fingerprint of a call, the `dev` mark, and replaced keys, and live and development ledgers through `admin` |
+| 4 | Ledger schema version 2 with the provider's ID and key fingerprint of a call, the `dev` mark, a lock for each mark, and replaced keys, and live and development ledgers through `admin` |
 | 5 | `supervisor`, still in one process, which picks the work and writes the run records, with call IDs, work IDs, and stricter masking |
 | 6 | The agent in its own process, with the step and time limits applied outside it |
 | 7 | The container for the agent process |
@@ -256,12 +257,13 @@ Each PR updates the rules that it changes, besides those of its decisions.
 |---|---|---|
 | 3, 5, 6 | [Architecture](../architecture.md) | Modules and their boundaries, who owns the call types, who reads the allowance, and who writes the run log |
 | 4 | [Ledger](../ledger.md) | Marks, the new entry, the fields of an unrecorded cost, and that version 1 is refused and never upgraded |
+| 4 | [Architecture](../architecture.md) | The lock for each mark, which `admin` holds while it records a replaced key |
 | 5 | [Testing](../testing.md) | 100% coverage for `supervisor`, also in `tools/check_coverage.py` |
 | 6 | [Testing](../testing.md) | How tests start and guard an agent process that talks over standard input and output |
 | 7 | [Testing](../testing.md) | An allowed skip of the container tests in CI on Windows, which cannot run the container |
 | 7 | [Architecture](../architecture.md#protected-paths) | The image definition and start options as protected paths |
 | 8 | [Testing](../testing.md) | A local stand-in provider for tests of the OpenRouter client |
-| 8 | [Architecture](../architecture.md) | The lock for a mark, and where the key is read and sent |
+| 8 | [Architecture](../architecture.md) | That a run with a real provider holds the lock for its mark, and where the key is read and sent |
 | 8 | [Experiment rules](../experiment-rules.md) | The development limit, and development costs apart from operating costs |
 
 ### PR acceptance
@@ -281,6 +283,7 @@ Each PR updates the rules that it changes, besides those of its decisions.
 | 4 | Live ledgers | `admin create` makes ledgers marked `live` and `dev`. |
 | 4 | Unreadable live ledgers | `admin replace` and `admin restore` accept `--mark live` and `--mark dev` for an old ledger that cannot be read. |
 | 4 | Replaced key | `admin` records the old key's final usage only under the locks of the ledger and its mark, the latest record for a key counts, and it changes no spending total. |
+| 4 | Lost fingerprint | A replaced key can be recorded under a name, which cannot be mistaken for a fingerprint. |
 | 4 | Lost key records | `admin replace` and `admin restore` list the records of replaced keys that the new ledger lacks. |
 | 5 | Imports | A test in a new process imports `agent` and finds neither `ledger`, `llm`, nor `sqlite3` loaded. |
 | 5 | Trusted records | `agent` has no way to write a record, a cost, or progress. |
