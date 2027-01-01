@@ -1,6 +1,6 @@
 # Phase 1 · Agent Core
 
-**Status** — Confirmed · **Milestone** — Phase 1
+**Status** — Complete · **Milestone** — Phase 1
 
 Implement the [experiment rules](../experiment-rules.md) using the [architecture](../architecture.md)
 and [ledger rules](../ledger.md).
@@ -83,18 +83,18 @@ flowchart LR
     PR4b --> PR4c["4c · Local agent run"]
 ```
 
-| PR | Deliverable |
-|---|---|
-| 1a | `clock`, and tests that cover and guard code run in a spawned worker |
-| 1b | Append-only SQLite ledger: schema, metadata, schema version, entries, and the checks on opening |
-| 1c | Run lock, test-ledger creation, opening spend, and stop, resume, block, and lift through `admin` |
-| 2 | Fake model, reservation, model call, settlement, rejection reasons, and saving unrecorded costs |
-| 3a | Other costs, income, refunds, credit purchases, and corrections through `admin` |
-| 3b | Startup recovery and unrecorded-cost repair |
-| 3c | Ledger backup, replacement, and restore, and opening spend with archived costs |
-| 4a | Step and time limits, one call for each step, and the remaining allowance through `budget` |
-| 4b | Progress and run records in `state`, with masked summaries |
-| 4c | Manual entry point, startup, agent loop, and the demo |
+| PR | Deliverable | Merged in |
+|---|---|---|
+| 1a | `clock`, and tests that cover and guard code run in a spawned worker | [#14](https://github.com/JOYHSU-QUANT/project-freelunch/pull/14) |
+| 1b | Append-only SQLite ledger: schema, metadata, schema version, entries, and the checks on opening | [#15](https://github.com/JOYHSU-QUANT/project-freelunch/pull/15) |
+| 1c | Run lock, test-ledger creation, opening spend, and stop, resume, block, and lift through `admin` | [#16](https://github.com/JOYHSU-QUANT/project-freelunch/pull/16) |
+| 2 | Fake model, reservation, model call, settlement, rejection reasons, and saving unrecorded costs | [#17](https://github.com/JOYHSU-QUANT/project-freelunch/pull/17) |
+| 3a | Other costs, income, refunds, credit purchases, and corrections through `admin` | [#18](https://github.com/JOYHSU-QUANT/project-freelunch/pull/18) |
+| 3b | Startup recovery and unrecorded-cost repair | [#19](https://github.com/JOYHSU-QUANT/project-freelunch/pull/19) |
+| 3c | Ledger backup, replacement, and restore, and opening spend with archived costs | [#20](https://github.com/JOYHSU-QUANT/project-freelunch/pull/20) |
+| 4a | Step and time limits, one call for each step, and the remaining allowance through `budget` | [#21](https://github.com/JOYHSU-QUANT/project-freelunch/pull/21) |
+| 4b | Progress and run records in `state`, with masked summaries | [#22](https://github.com/JOYHSU-QUANT/project-freelunch/pull/22) |
+| 4c | Manual entry point, startup, agent loop, and the demo | [#23](https://github.com/JOYHSU-QUANT/project-freelunch/pull/23) |
 
 ### PR acceptance
 
@@ -190,8 +190,27 @@ flowchart LR
 | Phase 1 | It closes after all ten PRs merge and the acceptance checks pass. |
 | Merge decision | All ten PRs are expected to touch [protected paths](../architecture.md#protected-paths), so the project owner decides. |
 
-## Decisions and prerequisites
+## Results
 
-| Item | When |
+The checks ran on `main` after all ten PRs had merged. The phase used only the fake model and
+made no paid call.
+
+| Check | Result |
 |---|---|
-| Check the applicable [process isolation and provider prerequisites](../architecture.md#process-isolation) | Before connecting a real key or enabling agent code execution or file writes |
+| PR acceptance | Every row above has at least one passing test or check. |
+| Tests | 1,731 tests passed on Linux. On Windows 1,730 passed and one was skipped, because Windows has no `socket.sendmsg`. |
+| Coverage | `ledger`, `admin`, and `budget` are at 100% of lines and branches. |
+| Demo | The [README commands](../../README.md#local-demo) gave one settled call, one call refused with `call_limit`, and a saved record of both. |
+
+### Deferred work
+
+These belong to the real provider milestone. Its open decisions are in
+[To be decided later](../experiment-rules.md#5-to-be-decided-later).
+
+| Work | Accepted when |
+|---|---|
+| Live ledgers | `admin create` makes a ledger marked `live`, which refuses the fake model. |
+| Answering model | `budget` detects an answer from a model that the request did not name. |
+| Whole timeout | A test proves that the timeout covers the whole call, not only each read. |
+| Secrets in Markdown | The run log masks the value in `**Password:** value` and in the same text with the name in backticks. |
+| Printed records | Text from a model cannot look like another field of a printed record. |
