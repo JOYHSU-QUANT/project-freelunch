@@ -36,7 +36,7 @@ flowchart TB
 | Phase | Planned delivery |
 |---|---|
 | 1 (complete) | [Agent Core](docs/plans/phase-01-agent-core.md) · Runtime, state, ledger, and budget gateway |
-| 1 → 2 | Real Provider · OpenRouter, separate gateway process, and comparison with provider usage records |
+| 1 → 2 | [Real Provider](docs/plans/real-provider.md) · OpenRouter, separate gateway process, and comparison with provider usage records |
 | 2 | MCP & Tools · Tool permissions and human approval |
 | 3 | Context & Memory · RAG and context engineering |
 | 4 | AgentOps · Scheduling, deployment, evaluation, and dashboard |

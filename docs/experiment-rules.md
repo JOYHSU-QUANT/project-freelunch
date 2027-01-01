@@ -143,17 +143,11 @@ flowchart LR
 
 ## 5. To be decided later
 
+The decisions for the real provider are in [its plan](plans/real-provider.md#decisions) until its PRs
+write them into the rules.
+
 | Before | Decision |
 |---|---|
-| Real provider | How and how often provider usage is compared with the ledger, and the response to a mismatch |
-| Real provider | How to respond to a leaked or possibly leaked key |
-| Real provider | How prompt changes are reviewed and tested |
-| Real provider | How each [process isolation and provider prerequisite](architecture.md#process-isolation) is met |
-| Real provider | Whether calls with the development key count toward the model allowance |
-| Real provider | What `budget` does if a model that the request did not name answers it |
-| Real provider | Whether a settlement stores the provider's ID for the call |
-| Real provider | How a run shows that its last call cost more than its reservation, and whether that run is a success |
-| Real provider | How progress identifies a work item once the work is no longer a fixed list |
 | Phase 2 | Which actions the agent may take independently and which need human approval |
 | Phase 2 | How to request approval and what happens when there is no reply |
 | Phase 2 | How the agent treats untrusted content from web pages and tools |
