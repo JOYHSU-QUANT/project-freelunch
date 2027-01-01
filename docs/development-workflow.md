@@ -18,6 +18,7 @@ flowchart LR
 | Plan | Before implementation, add a plan under `docs/plans/`. |
 | Plan contents | Include scope, acceptance criteria, a Mermaid architecture diagram, PR order and dependencies, and open decisions. |
 | Milestone | Create a GitHub milestone named `Phase N` for the phase and name it in the plan. |
+| Work between phases | It follows the same steps as a phase, and its plan and milestone use its roadmap name, e.g. `Real Provider`. |
 | Confirm | Confirm the scope and acceptance criteria with the project owner. |
 | Related issues | Before implementing a PR, find related issues and decide their scope as in [Issues](#issues). |
 | Implement | Link the phase plan and record trade-offs in the PR. |
@@ -34,7 +35,7 @@ flowchart LR
 
 ### Milestone command
 
-Run it in Git Bash, replacing `Phase N` with the phase. It reads the count from the milestone, because issue search can lag behind recent changes.
+Run it in Git Bash, replacing `Phase N` with the milestone's name. It reads the count from the milestone, because issue search can lag behind recent changes.
 
 ```bash
 gh api --paginate 'repos/{owner}/{repo}/milestones?state=all' --jq '.[] | select(.title=="Phase N") | "\(.number) open=\(.open_issues)"'

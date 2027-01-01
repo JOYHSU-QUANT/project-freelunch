@@ -204,8 +204,7 @@ used only the fake model and made no paid call.
 
 ### Deferred work
 
-These belong to the real provider milestone. Its open decisions are in
-[To be decided later](../experiment-rules.md#5-to-be-decided-later).
+These belong to the [real provider milestone](real-provider.md).
 
 | Work | Accepted when |
 |---|---|
