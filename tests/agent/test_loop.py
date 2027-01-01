@@ -292,6 +292,11 @@ def test_the_error_names_a_call_whose_outcome_is_not_recorded(
     )
 
 
+def test_the_error_says_why_a_run_ended_if_its_end_is_not_recorded(agent: Agent) -> None:
+    with pytest.raises(StateError, match="disk is full; the run ended: done$"):
+        agent.run(ITEM, connection_type=full_disk(3))
+
+
 def test_an_answer_without_text_is_an_error_that_names_the_call(agent: Agent) -> None:
     text: Any = None
     model = FakeModel([Reply(text, "fake/small", 1, 1, "0.000007")])

@@ -14,6 +14,7 @@ from freelunch.state import (
     LockHeldError,
     Record,
     StateError,
+    if_unsaved,
     open_run_log,
     printable,
     run_lock,
@@ -41,7 +42,12 @@ def main(
             recovered = gateway.recover()
             if isinstance(recovered, Rejected):
                 return _failed(f"run refused: {recovered.reason}: {recovered.detail}")
-            log.start([(call.call_id, call.reserved_micro_usd) for call in recovered])
+            calls = [(call.call_id, call.reserved_micro_usd) for call in recovered]
+            # Each call is settled only once, so no later run could name it.
+            with if_unsaved(
+                *(f"call {id_} was settled at {cost} micro-USD" for id_, cost in calls)
+            ):
+                log.start(calls)
             ended = run_agent(Run(gateway, monotonic), log, work)
             records = log.records()
         show(*(_line(record) for record in records if record.run == records[-1].run))

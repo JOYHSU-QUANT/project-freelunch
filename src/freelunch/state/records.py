@@ -24,6 +24,15 @@ class StateError(Exception):
     """The file cannot be read or written, so the run must make no further model calls."""
 
 
+@contextmanager
+def if_unsaved(*lost: str) -> Iterator[None]:
+    """Add to the error what the run log now lacks, so that a human still sees it."""
+    try:
+        yield
+    except StateError as error:
+        raise StateError("; ".join([str(error), *lost])) from error
+
+
 class _RefusedError(Exception):
     """A reason of our own to refuse a file or value. `_errors` adds what it concerns."""
 

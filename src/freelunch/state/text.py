@@ -56,7 +56,8 @@ _MASKS = (
         + r")"
         # A type may come before the value, as in `key: str | None = "x"`.
         r"(?:(?:(?<=:)|(?<=:\s))[\w.,| \[\]]{1,80}?\s=\s++" + _PREFIX + r")?"
-        r"(?:([\"'])(?:\\.|(?!\3)[^\\\r\n])*+\3?"
+        # Quotes can come in threes, and what is joined to the last one is part of the value.
+        r"(?:(\"{3}|'{3}|[\"'])(?:\\.|(?!\3)[^\\\r\n])*+(?:\3[^\s,;]*+)?+"
         r"|\\++([\"'])(?:(?!\4)[^\r\n])*+\4?"
         r"|(?:[^\s,;]|[,;](?!\s|\Z))++)",
     ),

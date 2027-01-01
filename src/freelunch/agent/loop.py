@@ -13,7 +13,7 @@ from freelunch.budget import (
     Run,
     SettlementFailed,
 )
-from freelunch.state import Event, RunLog, StateError
+from freelunch.state import Event, RunLog, if_unsaved
 
 
 @dataclass(frozen=True)
@@ -42,7 +42,8 @@ def run_agent(run: Run, log: RunLog, work: Sequence[WorkItem]) -> Ending | Reaso
     while ended is None:
         step += 1
         ended = _step(step, run, log, work)
-    log.add(Event.END, reason=ended)
+    with if_unsaved(f"the run ended: {ended}"):
+        log.add(Event.END, reason=ended)
     return ended
 
 
@@ -78,13 +79,9 @@ def _step(step: int, run: Run, log: RunLog, work: Sequence[WorkItem]) -> Ending 
         return None if skip else outcome.reason
     call = outcome.call if isinstance(outcome, SettlementFailed) else outcome
     unsettled = outcome.detail if isinstance(outcome, SettlementFailed) else None
-    try:
+    settlement = "" if unsettled is None else f" and could not be settled ({unsettled})"
+    with if_unsaved(f"call {call.call_id} cost {call.cost_micro_usd} micro-USD{settlement}"):
         return _record(log, step, call, unsettled)
-    except StateError as error:
-        # The run log may lack this call now, so the message must name it.
-        made = f"call {call.call_id} cost {call.cost_micro_usd} micro-USD"
-        settlement = "" if unsettled is None else f" and could not be settled ({unsettled})"
-        raise StateError(f"{error}; {made}{settlement}") from error
 
 
 def _record(

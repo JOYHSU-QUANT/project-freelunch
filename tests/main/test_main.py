@@ -5,6 +5,7 @@ import os
 import runpy
 import sys
 from collections.abc import Callable, Sequence
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ import pytest
 from freelunch.__main__ import main
 from freelunch.agent import DEMO, WorkItem
 from freelunch.ledger import (
+    Kind,
     Mark,
     UnrecordedCost,
     archive_path,
@@ -280,6 +282,24 @@ def test_a_record_that_cannot_be_saved_is_an_error(
     assert _start(clock, model) == 1
     assert "run failed: cannot write the answered record to " in capsys.readouterr().err
     assert len(model.requests) == 1
+
+
+def test_the_error_names_each_recovered_call_that_is_not_recorded(
+    path: Path, clock: ControlledClock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class DamagingClock(ControlledClock):
+        def now(self) -> datetime:  # Recovery asks for the time after the run log was opened.
+            state_path(path).write_bytes(b"not a database" * 1000)
+            return super().now()
+
+    for call_id in ("a", "b"):
+        with open_ledger(path, clock) as ledger, ledger.write() as writer:
+            writer.reserve(call_id, RESERVED)
+    assert _start(DamagingClock()) == 1
+    assert capsys.readouterr().err.endswith(
+        "; call a was settled at 1000 micro-USD; call b was settled at 1000 micro-USD\n"
+    )
+    assert [entry.kind for entry in entries(path, clock)[-2:]] == [Kind.SETTLEMENT] * 2
 
 
 def _run_module(name: str) -> None:
