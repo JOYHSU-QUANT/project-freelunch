@@ -61,6 +61,9 @@ def test_the_run_lock_uses_only_its_own_file_beside_the_ledger(tmp_path: Path) -
     ledger = tmp_path / "main.db"
     with run_lock(ledger):
         assert [file.name for file in tmp_path.iterdir()] == ["main.db.lock"]
-        with pytest.raises(LockHeldError, match="a run is active"), run_lock(ledger):
+        with (
+            pytest.raises(LockHeldError, match="a run or an admin command is active"),
+            run_lock(ledger),
+        ):
             pass
     assert (tmp_path / "main.db.lock").exists()

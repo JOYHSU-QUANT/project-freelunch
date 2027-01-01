@@ -54,5 +54,5 @@ def hold_lock(path: Path, held: str) -> Iterator[None]:
 
 
 def run_lock(ledger: Path) -> AbstractContextManager[None]:
-    """The lock a run holds while it is active, and `admin` for entries no run may overlap."""
-    return hold_lock(ledger.with_name(f"{ledger.name}.lock"), "a run is active")
+    """The lock a run holds while it is active, and `admin` holds for entries no run may overlap."""
+    return hold_lock(ledger.with_name(f"{ledger.name}.lock"), "a run or an admin command is active")

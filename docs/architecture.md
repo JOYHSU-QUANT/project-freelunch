@@ -65,6 +65,7 @@ All modules live in `src/freelunch/`. The table covers imports between project m
 | Remaining time | `budget` refuses a call whose full timeout does not fit in the remaining run time. |
 | Waiting for the ledger | It counts as run time, so `budget` checks the time again once it has locked the ledger. If it cannot lock it, the reason is `ledger_busy`, even if the time ran out meanwhile. |
 | Import test | `tests/test_imports.py` finds every module in `src/freelunch/` and checks its imports against this table. |
+| Agent names | It also fails if `agent` names anything with `gateway` or `limits`, uses a private attribute, or calls `getattr`, `setattr`, or `vars`, which could pass or change the step and time limits. |
 | New modules | A module missing from this table fails the import test. |
 | Dynamic imports | Code in `src/freelunch/` never uses `importlib`, `runpy`, `pkgutil`, `builtins`, `__import__`, `__builtins__`, `exec`, `eval`, `sys.modules`, or a bare `import freelunch`. |
 | Package root | `src/freelunch/__init__.py` imports no project module. |
@@ -119,12 +120,35 @@ flowchart TD
 An OS file lock releases on crash. Keep this order: it ensures recovery runs alone and no
 actual cost is pending.
 
+| Start | Rule |
+|---|---|
+| Command | A human runs `python -m freelunch <ledger name>` from the repo root. |
+| Wrong name | A missing ledger or an invalid name is refused before any file is created. |
+| Run log | Open it after taking the run lock and before recovery, so a damaged one prevents both. |
+| Time | The run's time starts only after recovery and the `start` record. |
+| Model | Phase 1 always uses the fake model, so it needs a test ledger. |
+| Shown | At the end, it prints the records of this run and why it ended. If it cannot, the error still says why the run ended. |
+| Exit status | It is 0 only if the agent's work is done, so a refused start, a limit, or any failure never looks like a success. |
+
 | Recovery | Rule |
 |---|---|
 | Who | `budget` settles the open calls, and only the start of a run asks it to, while it holds the run lock. |
 | Transaction | It checks the stop, block, and unrecorded costs and settles every open call in one transaction. |
 | Refusal | It gives the same [reasons](#rejection-reasons) as a call, and settles nothing. |
 | Record | Each settlement stores that the run ended before the call was settled. |
+
+## The agent's work
+
+In Phase 1 the work is a fixed list of model calls in `agent`, each with the decision behind it.
+
+| After a step | Progress | The run |
+|---|---|---|
+| The model answered | Next item | Goes on |
+| The call was refused with `call_limit` | Next item, because the same call would be refused again | Goes on |
+| The call or step was refused for any other reason | Same item | Ends with that reason |
+| The call failed | Same item, which only the next run asks again, because repeating it at once could cost money each time | Ends with `call_failed` |
+| The settlement failed | As for the answer or error of the call | Ends with `settlement_failed` |
+| No item is left | Unchanged, so a later run does nothing | Ends with `done` and uses no step |
 
 ## One call
 
@@ -221,11 +245,11 @@ write that fails later, such as on a full disk, still gives `unreadable_ledger` 
 | Append-only | One SQLite table holds one row per record. The database refuses to change, delete, or replace a row. |
 | Progress | Every record holds the number of the work item the agent does next, starting at 0, so a record and the progress it makes are saved together or not at all. The latest record is the current progress. |
 | Durability | Each record is on disk before the run goes on, with the same SQLite settings as the ledger. |
-| Failure | Any error in opening, reading, or writing the file is one typed error, after which the run makes no further model call and exits with an error. |
-| Startup order | Open the file before recovery, which settles each open call only once, and write `start` with what it settled right after it. A refused start writes no record. |
-| Missing or damaged file | A missing or empty file starts at item 0. A damaged file, or one with another schema, is refused and left as it is, so a human must move it away, together with a `-journal` or `-wal` file beside it, to start over. |
+| Failure | Any error in opening, reading, or writing the file is one typed error, after which the run makes no further model call and exits with an error. The error also holds what is then not recorded: the call ID and cost of each call, whether this run made it or recovery settled it, any failed settlement, and why the run ended. |
+| Start | Write `start` right after [recovery](#starting-a-run), with the calls it settled, because it settles each one only once. A refused start writes no record. |
+| Missing or damaged file | A missing or empty file starts at item 0. A damaged file, or one with another schema or no tables, is refused and left as it is, so a human must move it away, together with a `-journal` or `-wal` file beside it, to start over. |
 | Interrupted write | Finish or undo it first in a temporary copy, because SQLite then deletes the `-journal` or `-wal` file, even of a damaged file. Refuse such a file if its data is missing or empty, unless the write was the one that created the file. |
-| Required fields | The database refuses a record without the step, reason, call ID, or cost that the table below lists for it. |
+| Required fields | The database refuses a record without the step, reason, call ID, cost, answer, or error that the table below lists for it. |
 | Ledger commands | `admin` never creates, archives, backs up, or restores this file, because it holds no money. Progress continues after the ledger is replaced or restored. |
 | Isolation | Once the agent has its own process, it may not access `data/`, so another process must write its records. |
 
@@ -244,12 +268,12 @@ write that fails later, such as on a full disk, still gives `unreadable_ledger` 
 |---|---|
 | Where | `state` applies these rules to every decision, answer, error, detail, note, reason, and model name when it writes them, so no caller can skip them. |
 | Mask | Replace what looks like a key, password, email address, IP address, wallet address, or path in a home folder with `[key]`, `[email]`, `[ip]`, `[wallet]`, or `[path]`. |
-| Too much, not too little | If the end is unclear, mask more: a path or the value of `Authorization` or `Cookie` up to the end of the line, and a value in quotes up to the closing quote. Any other secret value ends at a space. |
+| Too much, not too little | If the end is unclear, mask more: a path or the value of `Authorization` or `Cookie` up to the end of the line, and a value in quotes up to the closing quote, with whatever is joined to it up to a space, comma, or semicolon. Mask a value that starts with three quotes up to the end of the text. Any other secret value ends at a space. |
 | Color codes | Remove them first, because one inside or before a key would hide it. |
 | Long mixed text | Mask any run of 32 or more letters, digits, `_`, `+`, and `-` with both a letter and a digit as a key, even if it is harmless. With a capital, a small letter, and a digit, a `/` counts too. |
 | Escape | Escape every character that is not printable, so text cannot hide or forge a line. |
 | Cut | Keep the first 500 characters, only after masking, because a key that is cut off no longer looks like one. |
-| Limit of masking | It finds known shapes, not names, other personal details, or a password in XML or plain words, so never publish the file. Git ignores it and the pre-commit hook refuses it. |
+| Limit of masking | It finds known shapes, not names, other personal details, or a password in XML or plain words. Quotes that close an earlier text can look like the start of a value and expose part of the next one. So never publish the file. Git ignores it and the pre-commit hook refuses it. |
 | Not text | Any other type of value, such as a missing model name, is a failed record. |
 | Call IDs | Keep them unchanged, because `budget` makes them and they would look like keys. |
 

@@ -15,38 +15,24 @@ from freelunch.budget import (
     Rejected,
     Run,
 )
-from freelunch.ledger import Kind, unrecorded_path
+from freelunch.ledger import unrecorded_path
 from freelunch.llm import FakeModel, ModelTimeoutError
 from tests.budget.conftest import (
-    LARGEST,
+    OVER_THE_CALL_LIMIT,
     REQUEST,
     RESERVED,
     ActingModel,
-    add_control,
+    blocked,
     open_for_calls,
+    read_only,
     reason_of,
+    stopped,
 )
-from tests.conftest import ControlledClock
+from tests.conftest import ControlledClock, Stopwatch
 from tests.ledger.conftest import entries, raw
 
 CHEAPEST = CallRequest(("fake/small",), "", 1)  # 105 micro-USD.
-OVER_THE_CALL_LIMIT = CallRequest(("fake/small",), "x", LARGEST.max_output_tokens)
 INVALID = CallRequest((), "", 0)
-
-
-class Stopwatch:
-    """Elapsed time that moves only when a test moves it, from a start other than zero."""
-
-    def __init__(self) -> None:
-        self.time = 5000.0
-
-    def seconds(self) -> float:
-        return self.time
-
-
-@pytest.fixture
-def stopwatch() -> Stopwatch:
-    return Stopwatch()
 
 
 @pytest.fixture
@@ -272,14 +258,6 @@ def test_a_step_begins_only_if_the_cheapest_call_fits(
         assert isinstance(run.call(CHEAPEST), Answered)
 
 
-def _stopped(path: Path, clock: ControlledClock) -> None:
-    add_control(path, clock, Kind.STOP)
-
-
-def _blocked(path: Path, clock: ControlledClock) -> None:
-    add_control(path, clock, Kind.BLOCK)
-
-
 def _behind(path: Path, clock: ControlledClock) -> None:
     clock.advance(seconds=-1)
 
@@ -288,18 +266,14 @@ def _missing(path: Path, clock: ControlledClock) -> None:
     path.unlink()
 
 
-def _read_only(path: Path, clock: ControlledClock) -> None:
-    path.chmod(0o444)
-
-
 @pytest.mark.parametrize(
     ("break_", "reason"),
     [
-        (_stopped, Reason.STOPPED),
-        (_blocked, Reason.BLOCKED),
+        (stopped, Reason.STOPPED),
+        (blocked, Reason.BLOCKED),
         (_behind, Reason.CLOCK_BEHIND),
         (_missing, Reason.UNREADABLE_LEDGER),
-        (_read_only, Reason.LEDGER_WRITE_FAILED),
+        (read_only, Reason.LEDGER_WRITE_FAILED),
     ],
 )
 def test_whatever_rejects_every_call_refuses_the_step(

@@ -147,6 +147,22 @@ def violations(package: Path, allowed: dict[str, set[str]]) -> list[str]:
     return problems
 
 
+def ways_past_the_limits(source: str) -> list[str]:
+    """Every name that could reach past a run's step and time limits, or change them."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Attribute) and node.attr.startswith("_"):
+            found.append(node.attr)  # Such as the counters of a run.
+        for field in ("id", "attr", "name", "module"):
+            name = getattr(node, field, None)
+            if isinstance(name, str) and (
+                name in {"getattr", "setattr", "vars"}
+                or any(part in name.lower() for part in ("gateway", "limits"))
+            ):
+                found.append(name)
+    return found
+
+
 ARCHITECTURE = (ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
 
 
@@ -158,6 +174,30 @@ def test_the_clock_exists_and_is_in_the_live_table() -> None:
     # Every module may import it: see test_the_table_rules_are_read_as_written.
     assert CLOCK in modules(PACKAGE)
     assert CLOCK in allowed_imports(ARCHITECTURE)
+
+
+def test_the_agent_gets_only_a_run_of_the_budget() -> None:
+    files = modules(PACKAGE)["agent"]
+    assert files
+    found = {file: ways_past_the_limits(file.read_text(encoding="utf-8")) for file in files}
+    assert found == {file: [] for file in files}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from freelunch.budget import Gateway\n",
+        "from freelunch.budget.gateway import Reason\n",
+        "import freelunch.budget.gateway as budget\n",
+        "def f(run):\n    return getattr(run, '_gateway')\n",
+        "def f(run):\n    run._steps = 0\n",
+        "def f(run):\n    vars(run)['_steps'] = 0\n",
+        "from freelunch.budget import limits\n",
+        "from freelunch.budget import run as budget\nbudget.limits.STEPS_PER_RUN = 99\n",
+    ],
+)
+def test_a_way_past_the_limits_is_reported(source: str) -> None:
+    assert ways_past_the_limits(source)
 
 
 def _table(*rows: str) -> str:

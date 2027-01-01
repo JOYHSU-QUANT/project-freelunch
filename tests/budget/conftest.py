@@ -18,6 +18,7 @@ REQUEST = CallRequest(("fake/small",), "", 180)
 RESERVED = 1000
 # Reserves exactly the limit of one call, US$0.10.
 LARGEST = CallRequest(("fake/small",), "", 19_980)
+OVER_THE_CALL_LIMIT = CallRequest(("fake/small",), "x", LARGEST.max_output_tokens)
 
 
 class ActingModel(FakeModel):
@@ -49,6 +50,18 @@ def add_control(path: Path, clock: ControlledClock, kind: Kind) -> None:
         {Kind.STOP: writer.stop, Kind.BLOCK: writer.block}[kind]("checking")
 
 
+def stopped(path: Path, clock: ControlledClock) -> None:
+    add_control(path, clock, Kind.STOP)
+
+
+def blocked(path: Path, clock: ControlledClock) -> None:
+    add_control(path, clock, Kind.BLOCK)
+
+
+def read_only(path: Path, clock: ControlledClock) -> None:
+    path.chmod(0o444)
+
+
 def crash_during_a_call(path: str) -> None:
     """End this worker while the request is on its way."""
     model = ActingModel(lambda: os._exit(CRASH))
@@ -62,6 +75,13 @@ def open_for_calls(path: Path, clock: ControlledClock, month: int = 0, day: int 
         writer.opening_spend(month, day)
         writer.resume("ready")
         writer.lift("ready")
+
+
+def open_main(clock: ControlledClock) -> Path:
+    """The new test ledger `main`, which allows calls."""
+    path = create_main(clock)
+    open_for_calls(path, clock)
+    return path
 
 
 @pytest.fixture

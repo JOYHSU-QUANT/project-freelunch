@@ -24,6 +24,15 @@ class StateError(Exception):
     """The file cannot be read or written, so the run must make no further model calls."""
 
 
+@contextmanager
+def if_unsaved(*lost: str) -> Iterator[None]:
+    """Add to the error what the run log now lacks, so that a human still sees it."""
+    try:
+        yield
+    except StateError as error:
+        raise StateError("; ".join([str(error), *lost])) from error
+
+
 class _RefusedError(Exception):
     """A reason of our own to refuse a file or value. `_errors` adds what it concerns."""
 
@@ -61,8 +70,8 @@ SCHEMA = (
     CONSTRAINT "a run begins with its start record" CHECK ((run = id) = (event = 'start')),
     CONSTRAINT "a request and its outcome have a step"
         CHECK (step IS NOT NULL OR event IN ('start', 'unknown', 'end')),
-    CONSTRAINT "a call that was made has an ID and a cost"
-        CHECK (call_id IS NOT NULL AND cost_micro_usd IS NOT NULL
+    CONSTRAINT "a call that was made has an ID, a cost, and an answer or error"
+        CHECK (call_id IS NOT NULL AND cost_micro_usd IS NOT NULL AND detail IS NOT NULL
             OR event NOT IN ('answered', 'failed', 'settlement_failed')),
     CONSTRAINT "a rejection and an end have a reason"
         CHECK (reason IS NOT NULL OR event NOT IN ('rejected', 'end'))
@@ -296,9 +305,11 @@ def _is_of_a_new_file(journal: Path) -> bool:
 def _prepare(connection: sqlite3.Connection) -> None:
     # FULL could lose the latest commit if the power fails right after it.
     connection.execute("PRAGMA synchronous = EXTRA")
+    # Before the transaction, which gives even an empty file a page. It undoes a cut-off write.
+    [pages] = connection.execute("PRAGMA page_count").fetchone()
     with _transaction(connection):
         found = connection.execute("SELECT sql FROM sqlite_schema ORDER BY rowid").fetchall()
-        if not found:
+        if pages == 0:
             for statement in SCHEMA:
                 connection.execute(statement)
         elif found != [(statement,) for statement in SCHEMA]:

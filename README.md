@@ -42,6 +42,24 @@ flowchart TB
 | 4 | AgentOps · Scheduling, deployment, evaluation, and dashboard |
 | 5 | Live Experiment · Opportunity exploration and value creation |
 
+## Local demo
+
+It uses a fake model and a test ledger, so it costs nothing. Type `yes` when a command asks. New
+ledgers start stopped and blocked, so a human must clear both first.
+
+```bash
+uv sync --locked
+uv run python -m freelunch.admin create main --mark test
+uv run python -m freelunch.admin opening-spend main --month-total-usd 0 --day-total-usd 0
+uv run python -m freelunch.admin resume main --reason "start the demo"
+uv run python -m freelunch.admin lift main --reason "start the demo"
+uv run python -m freelunch main
+```
+
+The run makes one call, has one refused for its cost, and prints its records. The ledger and the
+run log stay in `data/`, which Git ignores. Running it again makes no call, because its work is done.
+To repeat the demo, move `data/main.state.db` away first.
+
 See the [architecture](docs/architecture.md), [ledger rules](docs/ledger.md),
 [testing rules](docs/testing.md), and [development workflow](docs/development-workflow.md).
 
