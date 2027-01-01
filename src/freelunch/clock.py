@@ -1,7 +1,7 @@
 """The only place product code reads time. Callers inject a clock, so tests can control it."""
 
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 
@@ -27,3 +27,10 @@ class SystemUtcClock:
 class SystemMonotonicClock:
     def seconds(self) -> float:
         return time.monotonic()
+
+
+def utc_text(now: datetime) -> str:
+    """The one text format for times, which sorts in time order."""
+    if now.utcoffset() != timedelta(0):
+        raise ValueError("the clock must give timezone-aware UTC times")
+    return now.replace(tzinfo=None).isoformat(timespec="microseconds") + "Z"

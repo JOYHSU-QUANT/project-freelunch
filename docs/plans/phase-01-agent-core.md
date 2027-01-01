@@ -93,7 +93,7 @@ flowchart LR
 | 3b | Startup recovery and unrecorded-cost repair |
 | 3c | Ledger backup, replacement, and restore, and opening spend with archived costs |
 | 4a | Step and time limits, one call for each step, and the remaining allowance through `budget` |
-| 4b | Progress and run records in `state`, with kept summaries and redaction |
+| 4b | Progress and run records in `state`, with masked summaries |
 | 4c | Manual entry point, startup, agent loop, and the demo |
 
 ### PR acceptance
@@ -170,8 +170,10 @@ flowchart LR
 | 4a | Run limits | `budget` refuses steps and calls past the step or time limit with a typed reason. |
 | 4a | One call | A second call in a step is refused, also after a rejected one. |
 | 4a | Allowance | A step returns the remaining allowance, and is refused if the ledger would not allow the cheapest call. |
-| 4b | Kept text | A record holds only redacted, escaped summaries of at most 500 characters, and the length of the prompt but not its text. |
+| 4b | Kept text | A record holds only masked, escaped summaries of at most 500 characters, and the length of the prompt but not its text. |
 | 4b | One transaction | A step's record and the progress it makes are saved together or not at all. |
+| 4b | Unknown outcome | A request without an outcome is recorded as unknown when the next run starts, and leaves the progress where it was. |
+| 4b | Damaged file | A damaged file, or one with another schema, is refused and left as it is, also with an interrupted write beside it. |
 | 4c | Full path | A fake-model run completes and logs rejection reasons. |
 | 4c | Startup | A second active run, stop, block, or unrecorded costs prevent both recovery and a run, while leftover temporary and archive files do not. |
 | 4c | Failed startup | An unreadable ledger, a mark mismatch, or a failed recovery write prevents the run. |
@@ -192,5 +194,4 @@ flowchart LR
 
 | Item | When |
 |---|---|
-| Define run log fields, kept summaries, and redaction in the [architecture](../architecture.md) | In PR 4b |
 | Check the applicable [process isolation and provider prerequisites](../architecture.md#process-isolation) | Before connecting a real key or enabling agent code execution or file writes |

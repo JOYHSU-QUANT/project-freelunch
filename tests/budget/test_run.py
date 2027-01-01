@@ -27,7 +27,7 @@ from tests.budget.conftest import (
     reason_of,
 )
 from tests.conftest import ControlledClock
-from tests.ledger.conftest import entries
+from tests.ledger.conftest import entries, raw
 
 CHEAPEST = CallRequest(("fake/small",), "", 1)  # 105 micro-USD.
 OVER_THE_CALL_LIMIT = CallRequest(("fake/small",), "x", LARGEST.max_output_tokens)
@@ -81,13 +81,20 @@ def test_a_call_needs_a_step(run: Run, model: FakeModel) -> None:
 
 
 @pytest.mark.parametrize(
-    "first", [REQUEST, OVER_THE_CALL_LIMIT, INVALID], ids=["answered", "over-the-limit", "invalid"]
+    ("first", "reason"),
+    [
+        (REQUEST, None),
+        (OVER_THE_CALL_LIMIT, Reason.CALL_LIMIT),
+        (INVALID, Reason.INVALID_REQUEST),
+    ],
+    ids=["answered", "over-the-limit", "invalid"],
 )
 def test_a_step_allows_one_call_even_if_it_is_rejected(
-    run: Run, model: FakeModel, first: CallRequest
+    run: Run, model: FakeModel, first: CallRequest, reason: Reason | None
 ) -> None:
     run.begin_step()
-    run.call(first)
+    outcome = run.call(first)
+    assert (reason_of(outcome) if isinstance(outcome, Rejected) else None) is reason
     sent = len(model.requests)
     assert reason_of(run.call(REQUEST)) is Reason.STEP_LIMIT
     assert len(model.requests) == sent
@@ -177,6 +184,34 @@ def test_waiting_for_the_ledger_counts_as_run_time(
     assert reason_of(run.call(REQUEST)) is Reason.STEP_LIMIT
     assert model.requests == []
     assert entries(path, clock) == before
+
+
+def test_a_ledger_that_stays_locked_is_busy_even_if_the_time_ran_out_meanwhile(
+    path: Path, clock: ControlledClock, stopwatch: Stopwatch, model: FakeModel
+) -> None:
+    class EndingStopwatch(Stopwatch):
+        """Gives an earlier time once, then one after the end of the run."""
+
+        early: float | None = None
+
+        def seconds(self) -> float:
+            if self.early is None:
+                return self.time
+            [early, self.early] = self.early, None
+            return early
+
+    ending = EndingStopwatch()
+    run = Run(Gateway(path, clock, model, busy_seconds=0), ending)
+    run.begin_step()
+    ending.time += 1800
+    with raw(path) as other:
+        other.execute("BEGIN IMMEDIATE")
+        ending.early = ending.time - 1000
+        assert reason_of(run.call(REQUEST)) is Reason.LEDGER_BUSY
+        ending.early = ending.time - 1000
+        assert reason_of(run.begin_step()) is Reason.LEDGER_BUSY
+    assert reason_of(run.begin_step()) is Reason.TIME_LIMIT
+    assert model.requests == []
 
 
 def test_only_elapsed_time_counts(run: Run, clock: ControlledClock) -> None:

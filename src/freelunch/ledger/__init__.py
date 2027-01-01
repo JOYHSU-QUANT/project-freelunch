@@ -51,7 +51,6 @@ from freelunch.ledger.store import (
     restore_ledger,
     save_copy,
     utc_day,
-    utc_text,
 )
 from freelunch.ledger.unrecorded import (
     SavedLine,
@@ -115,5 +114,4 @@ __all__ = [
     "unmatched_archives",
     "unrecorded_path",
     "utc_day",
-    "utc_text",
 ]
